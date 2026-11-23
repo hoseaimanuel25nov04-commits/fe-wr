@@ -66,6 +66,9 @@ class QueryBuilder {
   in(col, val) { this.spec.filters.push({ col, op: 'in', val }); return this }
   order(column, { ascending = true } = {}) { this.spec.order.push({ column, ascending }); return this }
   limit(n) { this.spec.limit = n; return this }
+  offset(n) { this.spec.offset = n; return this }
+  withCount() { this.spec.withCount = true; return this }
+  search(text) { this.spec.search = text; return this }
   single() { this.spec.single = true; return this }
   /** Tandai delete() ini sebagai bagian dari mengedit form (bukan aksi "Hapus" yang disengaja) — dieksekusi
    *  langsung seperti biasa, tidak dialihkan jadi permintaan hapus akun UPT. Lihat be/src/modules/query/query.engine.ts. */

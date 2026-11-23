@@ -131,6 +131,8 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
   // Data Anggaran memakai "Tambah KRO"; jenis lain "Tambah <sebutan>" / "Isi Data Minggu Ini"
   const labelTambah = jenisData.key === 'data_anggaran' ? 'Tambah KRO' : multiBaris ? `Tambah ${Sebutan}` : 'Isi Data Minggu Ini'
   const [entries, setEntries] = useState([])
+  const [entriesTotal, setEntriesTotal] = useState(0)
+  const [serverPagedEntries, setServerPagedEntries] = useState(false)
   const [isNihil, setIsNihil] = useState(false)
   const [validation, setValidation] = useState(null)
   const [aggregatedData, setAggregatedData] = useState(null)
@@ -162,6 +164,7 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
   const [clearDialog, setClearDialog] = useState(null)
 
   const filteredEntries = useMemo(() => {
+    if (serverPagedEntries) return entries
     if (!searchEntries.trim()) return entries
     const q = searchEntries.toLowerCase()
     return entries.filter(e => {
@@ -170,14 +173,16 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
       const jsonStr = JSON.stringify(e.data_json || {}).toLowerCase()
       return nama.includes(q) || nik.includes(q) || jsonStr.includes(q)
     })
-  }, [entries, searchEntries])
+  }, [entries, searchEntries, serverPagedEntries])
 
-  const totalPages = Math.max(1, Math.ceil(filteredEntries.length / pageSize))
+  const totalEntryCount = serverPagedEntries ? entriesTotal : filteredEntries.length
+  const totalPages = Math.max(1, Math.ceil(totalEntryCount / pageSize))
 
   const paginatedEntries = useMemo(() => {
+    if (serverPagedEntries) return entries
     const start = (currentPage - 1) * pageSize
     return filteredEntries.slice(start, start + pageSize)
-  }, [filteredEntries, currentPage, pageSize])
+  }, [entries, filteredEntries, currentPage, pageSize, serverPagedEntries])
 
   // Admin harus memilih UPT tujuan secara eksplisit sebelum bisa melihat/mengisi
   // data — supaya data tiap UPT tidak tercampur jadi satu tempat yang sama.
@@ -229,7 +234,7 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
     if (activePeriod && jenisData && !needsUptSelection) {
       loadData()
     }
-  }, [activePeriod?.id, jenisData.id, activeLevel, currentUptKey, needsUptSelection])
+  }, [activePeriod?.id, jenisData.id, activeLevel, currentUptKey, needsUptSelection, currentPage, pageSize, searchEntries])
 
   async function loadPeriods() {
     setLoadingPeriods(true)
@@ -421,25 +426,36 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
     if (activeLevel === 'bulan' && isMonthOnly) {
       if (jenisData.mode_bulanan === 'agregasi' || jenisData.mode_bulanan === 'upload_file') {
         setEntries([])
+        setEntriesTotal(0)
+        setServerPagedEntries(false)
         setValidation(null)
         setLoading(false)
         return
       }
-      // 1. Ambil data baris rincian (data_entries)
+      // UPT/UPT terpilih: ambil satu halaman saja. Mode Semua UPT tetap memuat semua untuk aksi duplikat lintas baris.
       let q = db.from('data_entries')
         .select('*')
         .eq('jenis_data_id', jenisData.id)
         .eq('period_id', activePeriod.id)
         .order('created_at')
+        .order('id')
       if (!isAllUpt) q = q.eq('upt_key', currentUptKey)
-      const [{ data: entData }, entriMenunggu] = await Promise.all([q, loadEditMenunggu('data_entries')])
+      const useServerPagination = !isAllUpt
+      if (useServerPagination) q = q.limit(pageSize).offset((currentPage - 1) * pageSize).withCount().search(searchEntries)
+      const [entryResult, entriMenunggu] = await Promise.all([q, loadEditMenunggu('data_entries')])
+      const entData = entryResult.data
       const currentEntries = entData || []
       setEntries(currentEntries)
+      setEntriesTotal(useServerPagination ? Number(entryResult.count || 0) : currentEntries.length)
+      setServerPagedEntries(useServerPagination)
       setEditMenunggu({ rekap: {}, entri: entriMenunggu })
 
       // Rincian bulanan tidak direkap per minggu; kelengkapan ditampilkan dari data nama bulan aktif.
       setValidation(null)
     } else if (activeLevel === 'minggu') {
+      setEntries([])
+      setEntriesTotal(0)
+      setServerPagedEntries(false)
       if (isAllUpt) {
         // "Semua UPT" di mingguan cuma target aksi massal (Kosongkan/Hapus) — tidak ada form gabungan untuk diisi.
         setSavedSnap({})
@@ -496,6 +512,24 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
     }
 
     setLoading(false)
+  }
+
+  async function downloadAllMonthlyEntries() {
+    let exportEntries = entries
+    if (serverPagedEntries) {
+      exportEntries = []
+      const batchSize = 1000
+      for (let offset = 0; offset < entriesTotal; offset += batchSize) {
+        let query = db.from('data_entries').select('*')
+          .eq('jenis_data_id', jenisData.id).eq('period_id', activePeriod.id)
+          .eq('upt_key', currentUptKey).order('created_at').order('id')
+          .limit(batchSize).offset(offset)
+        const { data, error } = await query
+        if (error) { notify('Gagal menyiapkan Excel: ' + error.message); return }
+        exportEntries.push(...(data || []))
+      }
+    }
+    exportDataEntries({ entries: exportEntries, fieldDefs, jenisDataJudul: jenisData.judul, periodLabel: formatPeriodLabel(activePeriod), uptKey: isAllUpt ? 'Semua UPT' : currentUptKey, uptLabelOf: isAllUpt ? uptLabelOf : undefined })
   }
 
   async function laporNihil() {
@@ -1378,8 +1412,8 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
               </>
             )}
             {isAllUpt && duplicateEntryIds.length > 0 && <button type="button" onClick={deleteDuplicates} className="btn-secondary text-xs !text-amber-700 dark:!text-amber-400"><Copy size={14} /> Hapus {duplicateEntryIds.length} Duplikat</button>}
-            {entries.length > 0 && <button type="button" onClick={() => openClear('entries')} className="btn-secondary text-xs text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/60 hover:bg-rose-50 dark:hover:bg-rose-950/30"><Trash2 size={14} /> Hapus Semua Data Bulan Ini{isAllUpt ? ' (Semua UPT)' : ''}</button>}
-            <button type="button" onClick={() => exportDataEntries({ entries, fieldDefs, jenisDataJudul: jenisData.judul, periodLabel: formatPeriodLabel(activePeriod), uptKey: isAllUpt ? 'Semua UPT' : currentUptKey, uptLabelOf: isAllUpt ? uptLabelOf : undefined })} className="btn-secondary text-xs">
+            {totalEntryCount > 0 && <button type="button" onClick={() => openClear('entries')} className="btn-secondary text-xs text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/60 hover:bg-rose-50 dark:hover:bg-rose-950/30"><Trash2 size={14} /> Hapus Semua Data Bulan Ini{isAllUpt ? ' (Semua UPT)' : ''}</button>}
+            <button type="button" onClick={downloadAllMonthlyEntries} className="btn-secondary text-xs">
               <Download size={14} /> Download Excel
             </button>
           </>
@@ -1573,7 +1607,7 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
                   {currentUptLabel && <span className="badge-blue text-[10px]">{currentUptLabel}</span>}
                 </h3>
                 <p className="text-xs text-gray-500 dark:text-gray-400">
-                  {entries.length} baris data terdaftar pada {formatPeriodLabel(activePeriod)}
+                  {totalEntryCount.toLocaleString('id-ID')} baris data terdaftar pada {formatPeriodLabel(activePeriod)}
                 </p>
               </div>
 
@@ -1686,7 +1720,7 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
                 </div>
 
                 {/* Controls Paginasi */}
-                {filteredEntries.length > 0 && (
+                {totalEntryCount > 0 && (
                   <div className="flex items-center justify-between px-4 py-3 border-t border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-900/30 text-xs text-gray-500 dark:text-gray-400 flex-wrap gap-3">
                     <div className="flex items-center gap-2">
                       <span>Tampilkan</span>
@@ -1704,7 +1738,7 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
                         <option value={250}>250 baris</option>
                         <option value={500}>500 baris</option>
                       </select>
-                      <span>dari <strong>{filteredEntries.length}</strong> total baris data</span>
+                      <span>dari <strong>{totalEntryCount.toLocaleString('id-ID')}</strong> total baris data</span>
                     </div>
 
                     <div className="flex items-center gap-1.5">
