@@ -19,7 +19,9 @@ const RE_TOTAL = /^(jumlah|total|grand\s*total|sub\s*total)\b/i
  * @returns {{ headers: string[], rows: object[], barisJudul: number }} barisJudul = nomor baris Excel judul kolom (1-based)
  */
 export function bacaTabel(aoa = [], merges = []) {
-  const lebar = Math.max(0, ...aoa.map(r => (r ? r.length : 0)))
+  // Hindari spread array semua baris ke Math.max: file Excel besar dapat melebihi batas argumen JS.
+  let lebar = 0
+  for (const row of aoa) if (row && row.length > lebar) lebar = row.length
   const grid = aoa.map(r => Array.from({ length: lebar }, (_, c) => (r && r[c] !== undefined ? r[c] : null)))
 
   // 1. Baris judul kolom (dihitung SEBELUM sel gabungan diisi): baris pertama di 20 baris teratas yang jumlah sel
