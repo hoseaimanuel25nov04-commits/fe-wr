@@ -213,8 +213,19 @@ export default function RekapBulanan({ onNavigate, fixedJenisDataId = null }) {
   // Data by Name vs Rekap 4 Minggu pasangan mingguannya (mis. Data Masyarakat vs Data Masyarakat Dilatih), per UPT
   const selisihNama = useMemo(() => {
     const partnerId = namaJd?.pasangan_mingguan_id
-    if (!partnerId) return null
+    if (!namaJd) return null
+    if (!partnerId) {
+      const jumlahPerUpt = new Map()
+      for (const entry of namaEntries) {
+        jumlahPerUpt.set(entry.upt_key, (jumlahPerUpt.get(entry.upt_key) || 0) + 1)
+      }
+      return {
+        mode: 'jumlah',
+        daftar: effectiveUptList.map(upt => ({ upt_key: upt.key, byName: jumlahPerUpt.get(upt.key) || 0 })),
+      }
+    }
     return {
+      mode: 'pasangan',
       partnerJudul: jenisDataList.find(j => j.id === partnerId)?.judul || 'data mingguan',
       daftar: hitungSelisihByName({
         entries: namaEntries,

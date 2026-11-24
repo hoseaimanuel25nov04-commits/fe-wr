@@ -344,6 +344,23 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
 
 /** Peringatan bila jumlah orang di Data by Name tidak sama dengan total peserta Rekap 4 Minggu. */
 function SelisihPanel({ selisih, uptLabelOf, showUpt }) {
+  if (selisih.mode === 'jumlah') {
+    const total = selisih.daftar.reduce((sum, x) => sum + x.byName, 0)
+    return (
+      <div className="flex-1 rounded-xl border border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/30 px-4 py-3 text-sm text-blue-900 dark:text-blue-200">
+        <p className="font-semibold">Jumlah data by name per UPT</p>
+        <ul className="mt-1.5 space-y-0.5 text-xs">
+          {selisih.daftar.map(x => (
+            <li key={x.upt_key}>
+              {showUpt && <strong>{uptLabelOf(x.upt_key)}: </strong>}
+              <strong>{x.byName.toLocaleString('id-ID')}</strong> data
+            </li>
+          ))}
+        </ul>
+        {showUpt && <p className="mt-1.5 text-xs font-medium">Total: {total.toLocaleString('id-ID')} data</p>}
+      </div>
+    )
+  }
   const beda = selisih.daftar.filter(x => x.selisih !== 0)
   if (!selisih.daftar.length) {
     return (
