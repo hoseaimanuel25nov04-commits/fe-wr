@@ -7,7 +7,7 @@
 import * as XLSX from 'xlsx'
 import { bacaTabel } from './bacaTabelExcel'
 import { berkasUntukExcel, tautanDariTeks } from './tautan'
-import { isSingleDateField, parseOpsiField } from './validasiExcel'
+import { formatTanggalRingkas, isSingleDateField, parseOpsiField } from './validasiExcel'
 
 /**
  * Sanitasi nilai sel dari potensi eksekusi formula jahat.
@@ -124,7 +124,8 @@ export function exportDataEntries({ entries, fieldDefs, jenisDataJudul, periodLa
     fieldKeys.forEach((key, i) => {
       const f = sortedFields[i]
       const rawVal = entry.data_json?.[key] ?? entry[key] ?? ''
-      row[baseHeaders[i]] = f.tipe === 'file' ? sanitizeCellValue(berkasUntukExcel(rawVal)) : sanitizeCellValue(rawVal)
+      const displayValue = f.tipe === 'tanggal' ? formatTanggalRingkas(rawVal) : rawVal
+      row[baseHeaders[i]] = f.tipe === 'file' ? sanitizeCellValue(berkasUntukExcel(rawVal)) : sanitizeCellValue(displayValue)
     })
     return row
   })

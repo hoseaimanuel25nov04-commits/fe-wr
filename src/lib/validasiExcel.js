@@ -50,6 +50,36 @@ export function dateObjectToIso(dt) {
   return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
 
+/** Format tanggal untuk tampilan web/Excel; timestamp ISO dibaca sebagai waktu WIB. */
+export function formatTanggalRingkas(raw) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return ''
+  const formatIso = iso => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+    if (!m) return null
+    return `${m[3]}-${m[2]}-${m[1].slice(-2)}`
+  }
+  const s = String(raw).trim()
+  const isoDate = s.match(/^\d{4}-\d{2}-\d{2}/)?.[0]
+  if (isoDate) {
+    const time = s.includes('T') ? new Date(s) : null
+    const iso = time && !Number.isNaN(time.getTime())
+      ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).format(time)
+      : isoDate
+    return formatIso(iso) || s
+  }
+  const range = s.match(/^\s*(\d{1,2})(?:[-/.](\d{1,2}))?(?:[-/.](\d{2,4}))?\s*(?:sampai(?:\s+dengan)?|s\/d|sd|s\.d\.?)\s*(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\s*$/i)
+  if (range) {
+    const [, d1, m1, y1, d2, m2, y2] = range
+    const year = y => !y ? null : (y.length === 2 ? `20${y}` : y)
+    const start = `${String(d1).padStart(2,'0')}-${String(m1 || m2).padStart(2,'0')}-${String(year(y1) || year(y2)).slice(-2)}`
+    const end = `${String(d2).padStart(2,'0')}-${String(m2).padStart(2,'0')}-${String(year(y2)).slice(-2)}`
+    return `${start} sampai dengan ${end}`
+  }
+  const short = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/)
+  if (short) return `${short[1].padStart(2,'0')}-${short[2].padStart(2,'0')}-${String(short[3]).slice(-2)}`
+  return s
+}
+
 export function validasiTanggal(raw, field) {
   if (raw === null || raw === undefined || String(raw).trim() === '') {
     return { ok: true, value: null }
@@ -63,20 +93,37 @@ export function validasiTanggal(raw, field) {
   const single = parseStrictIsoDate(s)
   if (single) return { ok: true, value: single }
 
-  const rangeMatch = /^(\d{4}-\d{2}-\d{2})\s*(?:s\/d|s\.d\.?|sd)\s*(\d{4}-\d{2}-\d{2})$/i.exec(s)
+  const parseHumanDate = value => {
+    const m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})$/.exec(String(value || '').trim())
+    if (!m) return null
+    const year = m[3].length === 2 ? `20${m[3]}` : m[3]
+    return parseStrictIsoDate(`${year}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`)
+  }
+  const humanSingle = parseHumanDate(s)
+  if (humanSingle) return { ok: true, value: humanSingle }
+
+  const rangeMatch = /^(.+?)\s*(?:sampai(?:\s+dengan)?|s\/d|s\.d\.?|sd)\s*(.+)$/i.exec(s)
   if (rangeMatch) {
     if (isSingleDateField(field)) {
       return { ok: false, error: 'Harus 1 tanggal format YYYY-MM-DD (contoh: 1990-05-12), bukan rentang' }
     }
-    const start = parseStrictIsoDate(rangeMatch[1])
-    const end = parseStrictIsoDate(rangeMatch[2])
+    let start = parseStrictIsoDate(rangeMatch[1]) || parseHumanDate(rangeMatch[1])
+    const end = parseStrictIsoDate(rangeMatch[2]) || parseHumanDate(rangeMatch[2])
+    if (!start) {
+      const partialStart = /^(\d{1,2})$/.exec(rangeMatch[1].trim())
+      const endHuman = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})$/.exec(rangeMatch[2].trim())
+      if (partialStart && endHuman) {
+        const year = endHuman[3].length === 2 ? `20${endHuman[3]}` : endHuman[3]
+        start = parseStrictIsoDate(`${year}-${endHuman[2].padStart(2, '0')}-${partialStart[1].padStart(2, '0')}`)
+      }
+    }
     if (!start || !end) {
       return { ok: false, error: 'Tanggal pada rentang tidak valid (gunakan YYYY-MM-DD s/d YYYY-MM-DD)' }
     }
     if (end < start) {
       return { ok: false, error: 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai' }
     }
-    return { ok: true, value: `${start} s/d ${end}` }
+    return { ok: true, value: `${formatTanggalRingkas(start)} sampai dengan ${formatTanggalRingkas(end)}` }
   }
 
   return {

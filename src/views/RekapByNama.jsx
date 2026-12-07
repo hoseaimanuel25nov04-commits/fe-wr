@@ -10,7 +10,7 @@ import { FileValueDisplay } from '../components/DynamicForm'
 import { berkasUntukExcel, tautanDariTeks } from '../lib/tautan'
 import * as XLSX from 'xlsx'
 import { autoFitWorksheet, sanitizeCellValue, sanitizeRows, sanitizeSheetName } from '../lib/excelExport'
-import { daftarFilterBulanan, parseOpsiField, tanggalCocok, validasiSel } from '../lib/validasiExcel'
+import { daftarFilterBulanan, formatTanggalRingkas, parseOpsiField, tanggalCocok, validasiSel } from '../lib/validasiExcel'
 import { Download, Users, Search, Trash2, Copy, AlertTriangle, CheckCircle2, ArrowUpDown, RotateCcw } from 'lucide-react'
 import HapusMassalDialog from '../components/HapusMassalDialog'
 import KkpLoading from '../components/KkpLoading'
@@ -38,7 +38,7 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
 
   const cell = (e, f) => {
     const v = e.data_json?.[f.field_key]
-    if (v !== undefined && v !== null && v !== '') return String(v)
+    if (v !== undefined && v !== null && v !== '') return f.tipe === 'tanggal' ? formatTanggalRingkas(v) : String(v)
     if (f.field_key === 'nama' && e.nama) return e.nama
     if (f.field_key === 'nik' && e.nik) return e.nik
     return ''
