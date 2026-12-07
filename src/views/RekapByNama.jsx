@@ -25,7 +25,7 @@ const PENDING_MSG = 'Permintaan hapus terkirim ke Admin. Data baru benar-benar t
 export default function RekapByNama({ jenisData, fields = [], entries = [], uptList = [], selectedUpt = 'all', periodLabel = '', loading, isAdmin, onChanged, showingPastMonth, selisih = null }) {
   const [search, setSearch] = useState('')
   const [filterValues, setFilterValues] = useState({})
-  const [localUptFilter, setLocalUptFilter] = useState('')
+  const [onlyProblems, setOnlyProblems] = useState(false)
   const [sortMode, setSortMode] = useState('source')
   const [numericField, setNumericField] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
@@ -34,9 +34,7 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
 
   const showUptColumn = selectedUpt === 'all'
   const uptLabelOf = key => uptList.find(u => u.key === key)?.label || key || '-'
-  const uptLabel = showUptColumn
-    ? (localUptFilter ? uptLabelOf(localUptFilter) : `Semua UPT (${uptList.length} Balai)`)
-    : uptLabelOf(selectedUpt)
+  const uptLabel = showUptColumn ? `Semua UPT (${uptList.length} Balai)` : uptLabelOf(selectedUpt)
 
   const cell = (e, f) => {
     const v = e.data_json?.[f.field_key]
@@ -51,17 +49,16 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
 
   const filterFields = useMemo(() => daftarFilterBulanan(fields), [fields])
 
-  const hasActiveFilter = !!search.trim() || !!localUptFilter || Object.values(filterValues).some(Boolean)
+  const hasActiveFilter = !!search.trim() || onlyProblems || Object.values(filterValues).some(Boolean)
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     return entries.filter(e => {
-      if (showUptColumn && localUptFilter && e.upt_key !== localUptFilter) return false
       if (!q) return true
       return (showUptColumn && uptLabelOf(e.upt_key).toLowerCase().includes(q)) || fields.some(f => cell(e, f).toLowerCase().includes(q))
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entries, fields, search, showUptColumn, localUptFilter, uptList])
+  }, [entries, fields, search, showUptColumn, uptList])
 
   const filteredByFields = useMemo(() => filtered.filter(entry => filterFields.every(({ key, field }) => {
     const selected = filterValues[key]
@@ -71,9 +68,15 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
     return value.trim().toLowerCase() === selected.trim().toLowerCase()
   })), [filtered, filterFields, filterValues])
 
+  const problemRows = useMemo(() => filteredByFields.filter(entry => fields.some(field => {
+    const value = cell(entry, field)
+    return value && ['tanggal', 'pilihan'].includes(field.tipe)
+      && !validasiSel(value, field, entry.data_json || {}, fields, { checkRequired: false }).ok
+  })), [filteredByFields, fields])
+  const visibleRows = onlyProblems ? problemRows : filteredByFields
   const numericFields = useMemo(() => fields.filter(f => f.field_key !== 'nama' && f.field_key !== 'nik'), [fields])
   const sortedRows = useMemo(() => {
-    const rows = [...filteredByFields]
+    const rows = [...visibleRows]
     const cmpText = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'id', { sensitivity: 'base', numeric: true })
     const numberOf = value => {
       const raw = String(value ?? '').trim().replace(/[^\d,.-]/g, '')
@@ -112,7 +115,7 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
       })
     }
     return rows
-  }, [filteredByFields, sortMode, numericField, fields, numericFields, noField, showUptColumn, uptList])
+  }, [visibleRows, sortMode, numericField, fields, numericFields, noField, showUptColumn, uptList])
 
   const duplicateIds = useMemo(() => {
     const seen = new Map()
@@ -193,7 +196,7 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
   function resetFilters() {
     setSearch('')
     setFilterValues({})
-    setLocalUptFilter('')
+    setOnlyProblems(false)
     setCurrentPage(1)
   }
 
@@ -277,21 +280,8 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
         {selisih && <SelisihPanel selisih={selisih} uptLabelOf={uptLabelOf} showUpt={showUptColumn} />}
       </div>
 
-      {/* Filter Data Bulanan: Tanggal Pelatihan, UPT, Bidang Pelatihan, Provinsi, Jenis Kelamin */}
+      {/* Filter data bulanan; UPT mengikuti filter utama di bagian atas halaman. */}
       <div className="flex flex-wrap items-end gap-3 p-3 rounded-xl bg-gray-50/70 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800">
-        {showUptColumn && isAdmin && uptList.length > 0 && (
-          <label className="grid gap-1 text-xs text-gray-600 dark:text-gray-300 min-w-[170px]">
-            <span className="font-medium">UPT / Satker</span>
-            <select
-              value={localUptFilter}
-              onChange={e => { setLocalUptFilter(e.target.value); setCurrentPage(1) }}
-              className="form-select text-xs"
-            >
-              <option value="">Semua UPT</option>
-              {uptList.map(u => <option key={u.key} value={u.key}>{u.label}</option>)}
-            </select>
-          </label>
-        )}
         {filterFields.map(({ key, field }) => {
           const entryValues = entries.map(entry => cell(entry, field).trim()).filter(Boolean)
           const optionValues = parseOpsiField(field.opsi_pilihan)
@@ -319,6 +309,10 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
             </label>
           )
         })}
+        <label className="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 py-2">
+          <input type="checkbox" checked={onlyProblems} onChange={e => { setOnlyProblems(e.target.checked); setCurrentPage(1) }} />
+          Hanya data bermasalah ({problemRows.length})
+        </label>
         {hasActiveFilter && (
           <button
             type="button"
