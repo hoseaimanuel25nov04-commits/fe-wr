@@ -3,6 +3,7 @@
  * Pencocokan otomatis nama kolom Excel ke field_definitions
  * Menggunakan normalisasi + Levenshtein distance sederhana
  */
+import { dateObjectToIso, validasiSel } from './validasiExcel.js'
 
 /**
  * Normalisasi string: lowercase, hapus spasi, tanda baca
@@ -98,19 +99,24 @@ export function convertRows(rows, mapping, fieldDefs) {
     let nik = null
     let nikRaw = null
 
-    for (const [header, fd] of Object.entries(mapping)) {
+    const mappedEntries = Object.entries(mapping)
+    for (const [header, fd] of mappedEntries) {
       const val = row[header]
       if (fd) {
-        data_json[fd.field_key] = val ?? null
-        if (fd.field_key === 'nama') nama = val
+        const res = validasiSel(val, fd, data_json, fieldDefs, { checkRequired: false })
+        const normalized = res.ok
+          ? res.value
+          : (val instanceof Date ? (dateObjectToIso(val) || String(val)) : (val ?? null))
+        data_json[fd.field_key] = normalized ?? null
+        if (fd.field_key === 'nama') nama = normalized ?? val
         if (fd.field_key === 'nik') {
           nikRaw = val
-          nik = String(val ?? '')
+          nik = normalized !== null && normalized !== undefined ? String(normalized) : String(val ?? '')
         }
       } else {
         // Kolom tidak dikenal → data_ekstra
         if (val !== undefined && val !== null) {
-          data_ekstra[header] = val
+          data_ekstra[header] = val instanceof Date ? (dateObjectToIso(val) || String(val)) : val
         }
       }
     }

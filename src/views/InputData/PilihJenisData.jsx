@@ -6,7 +6,8 @@ import { useState, useEffect } from 'react'
 import { useAuth } from '../../AuthContext'
 import { db } from '../../lib/db'
 import PeriodeTabs, { isBulananJenisData } from './PeriodeTabs'
-import { Database, ChevronDown, Loader2 } from 'lucide-react'
+import KkpLoading from '../../components/KkpLoading'
+import { Database, ChevronDown } from 'lucide-react'
 
 const MODE_BULANAN_LABEL = {
   rincian: 'Per nama (form / Excel)',
@@ -43,12 +44,7 @@ export default function PilihJenisData({ onSaved, tipe = 'mingguan', initialJeni
   }
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-48 text-gray-400">
-        <Loader2 size={24} className="animate-spin mr-2" />
-        Memuat jenis data...
-      </div>
-    )
+    return <KkpLoading className="h-64" label={`Memuat data ${isBulanan ? 'bulanan' : 'mingguan'}…`} />
   }
 
   if (jenisDataList.length === 0) {

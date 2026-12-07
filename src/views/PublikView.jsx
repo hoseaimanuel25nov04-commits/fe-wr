@@ -5,8 +5,9 @@
  */
 import { useState, useEffect, useMemo } from 'react'
 import { db } from '../lib/db'
-import { LogIn, Loader2, Globe } from 'lucide-react'
+import { LogIn, Globe } from 'lucide-react'
 import LogoKKP from '../components/LogoKKP'
+import KkpLoading from '../components/KkpLoading'
 
 export default function PublikView({ onLoginClick }) {
   const [rekap, setRekap] = useState([])
@@ -69,7 +70,7 @@ export default function PublikView({ onLoginClick }) {
         </div>
 
         {loading ? (
-          <div className="flex justify-center py-16"><Loader2 className="animate-spin text-blue-500" /></div>
+          <KkpLoading className="py-16" label="Memuat capaian pelatihan…" />
         ) : rows.length === 0 || years.length === 0 ? (
           <div className="card p-10 text-center text-gray-400"><Globe size={40} className="mx-auto mb-2 opacity-30" /><p className="text-sm">Belum ada data yang dipublikasikan.</p></div>
         ) : (

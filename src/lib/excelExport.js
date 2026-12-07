@@ -1,11 +1,13 @@
 /**
  * lib/excelExport.js
  * Export data ke Excel menggunakan SheetJS (xlsx)
- * Dilengkapi proteksi terhadap Formula Injection (CWE-1236 / DDE Attack).
+ * Dilengkapi proteksi terhadap Formula Injection (CWE-1236 / DDE Attack)
+ * serta format kolom otomatis agar rapi dan tidak kekecilan.
  */
 import * as XLSX from 'xlsx'
 import { bacaTabel } from './bacaTabelExcel'
 import { berkasUntukExcel, tautanDariTeks } from './tautan'
+import { isSingleDateField, parseOpsiField } from './validasiExcel'
 
 /**
  * Sanitasi nilai sel dari potensi eksekusi formula jahat.
@@ -34,36 +36,102 @@ export function sanitizeRows(rows) {
   })
 }
 
+export function sanitizeSheetName(name, fallback = 'Data') {
+  const cleaned = String(name || fallback)
+    .replace(/[:\\/?*\[\]]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 31)
+  return cleaned || fallback
+}
+
+/**
+ * Rapikan worksheet Excel: hitung lebar kolom otomatis dari header & isi,
+ * atur tinggi baris, freeze header, dan format angka.
+ */
+export function autoFitWorksheet(ws, {
+  minWidth = 14,
+  maxWidth = 58,
+  headerHeight = 26,
+  rowHeight = 20,
+  freezeHeader = true,
+  autoFilter = false,
+  rupiahCols = [],
+  numericCols = [],
+} = {}) {
+  if (!ws || !ws['!ref']) return ws
+  const range = XLSX.utils.decode_range(ws['!ref'])
+  const rupiahSet = new Set(rupiahCols)
+  const numericSet = new Set(numericCols)
+  const maxSampleRow = Math.min(range.e.r, range.s.r + 2000)
+
+  const cols = []
+  for (let c = range.s.c; c <= range.e.c; c++) {
+    let maxLen = minWidth - 4
+    const isRupiahCol = rupiahSet.has(c)
+    const isNumericCol = numericSet.has(c)
+    for (let r = range.s.r; r <= maxSampleRow; r++) {
+      const addr = XLSX.utils.encode_cell({ r, c })
+      const cell = ws[addr]
+      if (!cell || cell.v === null || cell.v === undefined) continue
+      if (r > range.s.r && cell.t === 'n') {
+        if (isRupiahCol) cell.z = '#,##0'
+        else if (isNumericCol) cell.z = '#,##0.##'
+      }
+      const text = cell.t === 'n'
+        ? (isRupiahCol ? `Rp ${Number(cell.v).toLocaleString('id-ID')}` : Number(cell.v).toLocaleString('id-ID'))
+        : String(cell.v)
+      for (const line of text.split(/\r?\n/)) {
+        if (line.length > maxLen) maxLen = line.length
+      }
+    }
+    // Beri ruang ekstra untuk header (tombol filter & padding) agar teks tidak terpotong
+    const headerCell = ws[XLSX.utils.encode_cell({ r: range.s.r, c })]
+    const headerLen = headerCell?.v ? String(headerCell.v).length + (autoFilter ? 5 : 3) : 0
+    const width = Math.min(maxWidth, Math.max(minWidth, maxLen + 4, headerLen))
+    cols[c] = { wch: width }
+  }
+  ws['!cols'] = cols
+
+  const rowCount = range.e.r - range.s.r + 1
+  if (rowCount > 0 && rowCount <= 5000) {
+    ws['!rows'] = Array.from({ length: rowCount }, (_, i) => ({
+      hpt: i === 0 && freezeHeader ? headerHeight : rowHeight,
+    }))
+  }
+  if (freezeHeader && range.e.r >= range.s.r) {
+    ws['!freeze'] = { xSplit: 0, ySplit: 1, topLeftCell: 'A2', activePane: 'bottomLeft', state: 'frozen' }
+  }
+  if (autoFilter && range.e.r >= range.s.r + 1) {
+    ws['!autofilter'] = { ref: ws['!ref'] }
+  }
+  return ws
+}
+
 /**
  * Export data entries (level bulan) ke Excel
  * @param {Object} options
  */
 export function exportDataEntries({ entries, fieldDefs, jenisDataJudul, periodLabel, uptKey, uptLabelOf }) {
-  // Buat header sesuai urutan field_definitions
-  const baseHeaders = fieldDefs
-    .filter(fd => fd.aktif)
-    .sort((a, b) => a.urutan - b.urutan)
-    .map(fd => fd.label)
+  const sortedFields = fieldDefs.filter(fd => fd.aktif !== false).sort((a, b) => (a.urutan || 0) - (b.urutan || 0))
+  const baseHeaders = sortedFields.map(fd => fd.label)
   const headers = uptLabelOf ? ['UPT', ...baseHeaders] : baseHeaders
-
-  const sortedFields = fieldDefs.filter(fd => fd.aktif).sort((a, b) => a.urutan - b.urutan)
   const fieldKeys = sortedFields.map(fd => fd.field_key)
 
-  // Baris data dengan sanitasi Formula Injection
   const rows = entries.map(entry => {
     const row = {}
     if (uptLabelOf) row['UPT'] = sanitizeCellValue(uptLabelOf(entry.upt_key))
     fieldKeys.forEach((key, i) => {
+      const f = sortedFields[i]
       const rawVal = entry.data_json?.[key] ?? entry[key] ?? ''
-      // Kolom bertipe berkas: nilainya id internal, tidak berguna di Excel — tampilkan penanda saja.
-      row[baseHeaders[i]] = sortedFields[i].tipe === 'file' ? sanitizeCellValue(berkasUntukExcel(rawVal)) : sanitizeCellValue(rawVal)
+      row[baseHeaders[i]] = f.tipe === 'file' ? sanitizeCellValue(berkasUntukExcel(rawVal)) : sanitizeCellValue(rawVal)
     })
     return row
   })
 
   const ws = XLSX.utils.json_to_sheet(rows, { header: headers })
-  // Ubah URL yang tersimpan di kolom bulanan menjadi hyperlink Excel. Nilai sel tetap berupa
-  // nama dokumen bila tersedia ("A DIAN.pdf"), sedangkan target URL disimpan di metadata hyperlink.
+
+  // Ubah URL yang tersimpan di kolom bulanan menjadi hyperlink Excel.
   entries.forEach((entry, rowIndex) => {
     sortedFields.forEach((field, fieldIndex) => {
       const rawVal = entry.data_json?.[field.field_key] ?? entry[field.field_key] ?? ''
@@ -78,14 +146,32 @@ export function exportDataEntries({ entries, fieldDefs, jenisDataJudul, periodLa
       cell.l = { Target: link.url, Tooltip: link.url }
     })
   })
+
+  const numericCols = []
+  const rupiahCols = []
+  sortedFields.forEach((f, idx) => {
+    const colIdx = idx + (uptLabelOf ? 1 : 0)
+    if (f.tipe === 'angka') {
+      numericCols.push(colIdx)
+      if (/pagu|realisasi|pnbp|rp|rupiah/i.test(`${f.field_key} ${f.label || ''}`)) rupiahCols.push(colIdx)
+    }
+  })
+
+  autoFitWorksheet(ws, {
+    minWidth: 16,
+    maxWidth: 55,
+    freezeHeader: true,
+    autoFilter: true,
+    numericCols,
+    rupiahCols,
+  })
+
   const wb = XLSX.utils.book_new()
-  const sheetName = (periodLabel && String(periodLabel).length <= 31)
-    ? String(periodLabel)
-    : 'Data Detail'
+  const sheetName = sanitizeSheetName(periodLabel || 'Data Detail', 'Data Detail')
   XLSX.utils.book_append_sheet(wb, ws, sheetName)
 
-  // Sheet ringkasan
   const summaryData = [
+    ['Informasi Ekspor Data PUSLATKP', ''],
     ['Jenis Data', sanitizeCellValue(jenisDataJudul)],
     ['Periode', sanitizeCellValue(periodLabel)],
     ['UPT', sanitizeCellValue(uptKey || 'Semua')],
@@ -93,6 +179,7 @@ export function exportDataEntries({ entries, fieldDefs, jenisDataJudul, periodLa
     ['Diekspor pada', new Date().toLocaleString('id-ID')],
   ]
   const wsSummary = XLSX.utils.aoa_to_sheet(summaryData)
+  autoFitWorksheet(wsSummary, { minWidth: 20, maxWidth: 60, freezeHeader: false })
   XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan')
 
   const filename = `${jenisDataJudul}_${periodLabel}_${uptKey || 'semua'}.xlsx`
@@ -119,15 +206,31 @@ export function exportRekapNilai({ rekapData, fieldDefs, jenisDataJudul, periodL
     return row
   })
 
+  const numericCols = []
+  const rupiahCols = []
+  fieldDefs.forEach((f, idx) => {
+    if (f.tipe === 'angka') {
+      numericCols.push(idx + 2)
+      if (/pagu|realisasi|pnbp|rp|rupiah/i.test(`${f.field_key} ${f.label || ''}`)) rupiahCols.push(idx + 2)
+    }
+  })
+
   const ws = XLSX.utils.json_to_sheet(rows, { header: headers })
+  autoFitWorksheet(ws, {
+    minWidth: 16,
+    maxWidth: 55,
+    freezeHeader: true,
+    autoFilter: true,
+    numericCols,
+    rupiahCols,
+  })
   const wb = XLSX.utils.book_new()
-  const sheet = (periodLabel && String(periodLabel).length <= 31)
-    ? String(periodLabel)
-    : 'Rekap'
+  const sheet = sanitizeSheetName(periodLabel || 'Rekap', 'Rekap')
   XLSX.utils.book_append_sheet(wb, ws, sheet)
 
   const filename = `Rekap_${jenisDataJudul}_${periodLabel}.xlsx`
     .replace(/\s+/g, '_')
+    .replace(/[^a-zA-Z0-9_.-]/g, '')
 
   XLSX.writeFile(wb, filename)
 }
@@ -146,7 +249,6 @@ export function exportAgregasiBreakdown({
   const numFields = fieldDefs.filter(f => f.tipe === 'angka')
   const headers = ['Periode Minggu', ...numFields.map(f => f.label), 'Status']
 
-  // Baris-baris rincian mingguan
   const rows = weekRows.map(w => {
     const row = {
       'Periode Minggu': sanitizeCellValue(w.period?.label || `Minggu ke-${w.period?.minggu_ke}`),
@@ -160,7 +262,6 @@ export function exportAgregasiBreakdown({
     return row
   })
 
-  // Baris Total Akumulasi
   const totalRow = {
     'Periode Minggu': 'TOTAL AKUMULASI',
   }
@@ -170,16 +271,25 @@ export function exportAgregasiBreakdown({
   totalRow['Status'] = '-'
   rows.push(totalRow)
 
+  const numericCols = numFields.map((_, idx) => idx + 1)
+  const rupiahCols = numFields
+    .map((f, idx) => (/pagu|realisasi|pnbp|rp|rupiah/i.test(`${f.field_key} ${f.label || ''}`) ? idx + 1 : -1))
+    .filter(idx => idx >= 0)
+
   const ws = XLSX.utils.json_to_sheet(rows, { header: headers })
+  autoFitWorksheet(ws, {
+    minWidth: 16,
+    maxWidth: 50,
+    freezeHeader: true,
+    numericCols,
+    rupiahCols,
+  })
   const wb = XLSX.utils.book_new()
-  const sheetName = (periodLabel && String(periodLabel).length <= 31)
-    ? String(periodLabel)
-    : 'Agregasi'
+  const sheetName = sanitizeSheetName(periodLabel || 'Agregasi', 'Agregasi')
   XLSX.utils.book_append_sheet(wb, ws, sheetName)
 
-  // Sheet Ringkasan Informasi
   const summaryData = [
-    ['Laporan Auto-Agregasi Data PUSLATKP'],
+    ['Laporan Auto-Agregasi Data PUSLATKP', ''],
     ['Jenis Data', sanitizeCellValue(jenisDataJudul)],
     ['Periode Agregasi', sanitizeCellValue(periodLabel)],
     ['UPT / Balai', sanitizeCellValue(uptKey || 'Semua')],
@@ -187,6 +297,7 @@ export function exportAgregasiBreakdown({
     ['Tanggal Ekspor', new Date().toLocaleString('id-ID')],
   ]
   const wsSummary = XLSX.utils.aoa_to_sheet(summaryData)
+  autoFitWorksheet(wsSummary, { minWidth: 22, maxWidth: 60, freezeHeader: false })
   XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan')
 
   const filename = `Agregasi_${jenisDataJudul}_${periodLabel}_${uptKey || 'semua'}.xlsx`
@@ -225,7 +336,6 @@ export function exportTabelRekapRingkasan({
     'Status': sanitizeCellValue(r.status),
   }))
 
-  // Baris Total
   rows.push({
     'Nama UPT/Balai': 'TOTAL',
     'Jenis Data': '-',
@@ -237,15 +347,20 @@ export function exportTabelRekapRingkasan({
   })
 
   const ws = XLSX.utils.json_to_sheet(rows, { header: headers })
+  autoFitWorksheet(ws, {
+    minWidth: 15,
+    maxWidth: 48,
+    freezeHeader: true,
+    autoFilter: true,
+    numericCols: [2, 3, 4, 5],
+    rupiahCols: [4, 5],
+  })
   const wb = XLSX.utils.book_new()
-  const sheetName = (periodLabel && String(periodLabel).length <= 31)
-    ? String(periodLabel)
-    : 'Rekap UPT'
+  const sheetName = sanitizeSheetName(periodLabel || 'Rekap UPT', 'Rekap UPT')
   XLSX.utils.book_append_sheet(wb, ws, sheetName)
 
-  // Sheet Ringkasan Metadata
   const summaryData = [
-    ['Laporan Rekapitulasi Pelaporan UPT/Balai PUSLATKP'],
+    ['Laporan Rekapitulasi Pelaporan UPT/Balai PUSLATKP', ''],
     ['Periode', sanitizeCellValue(periodLabel)],
     ['Tahun', sanitizeCellValue(filterInfo.tahun || '-')],
     ['Bulan', sanitizeCellValue(filterInfo.bulan || '-')],
@@ -256,6 +371,7 @@ export function exportTabelRekapRingkasan({
     ['Tanggal Ekspor', new Date().toLocaleString('id-ID')],
   ]
   const wsSummary = XLSX.utils.aoa_to_sheet(summaryData)
+  autoFitWorksheet(wsSummary, { minWidth: 20, maxWidth: 60, freezeHeader: false })
   XLSX.utils.book_append_sheet(wb, wsSummary, 'Info Laporan')
 
   const filename = `Rekap_Pelaporan_UPT_${periodLabel}_${filterInfo.tahun || ''}.xlsx`
@@ -271,29 +387,31 @@ export function exportTabelRekapRingkasan({
 export function exportGabunganSemuaUPT({ data, jenisDataJudul, tahun }) {
   const wb = XLSX.utils.book_new()
 
-  // Sheet per level
   const levels = ['tahun', 'triwulan', 'bulan', 'minggu']
   for (const level of levels) {
     const levelData = sanitizeRows(data[level] || [])
     if (levelData.length === 0) continue
 
     const ws = XLSX.utils.json_to_sheet(levelData)
+    autoFitWorksheet(ws, { minWidth: 16, maxWidth: 55, freezeHeader: true, autoFilter: true })
     XLSX.utils.book_append_sheet(wb, ws, level.charAt(0).toUpperCase() + level.slice(1))
   }
 
-  // Sheet validasi
   if (data.validasi && data.validasi.length > 0) {
     const wsV = XLSX.utils.json_to_sheet(sanitizeRows(data.validasi))
+    autoFitWorksheet(wsV, { minWidth: 16, maxWidth: 50, freezeHeader: true })
     XLSX.utils.book_append_sheet(wb, wsV, 'Validasi')
   }
 
-  // Sheet kolom belum dikenal
   if (data.kolomTidakDikenal && data.kolomTidakDikenal.length > 0) {
     const wsE = XLSX.utils.json_to_sheet(sanitizeRows(data.kolomTidakDikenal))
+    autoFitWorksheet(wsE, { minWidth: 16, maxWidth: 60, freezeHeader: true })
     XLSX.utils.book_append_sheet(wb, wsE, 'Kolom Tidak Dikenal')
   }
 
-  const filename = `Gabungan_${jenisDataJudul}_${tahun}.xlsx`.replace(/\s+/g, '_')
+  const filename = `Gabungan_${jenisDataJudul}_${tahun}.xlsx`
+    .replace(/\s+/g, '_')
+    .replace(/[^a-zA-Z0-9_.-]/g, '')
   XLSX.writeFile(wb, filename)
 }
 
@@ -307,17 +425,16 @@ export function generateTemplateExcel({ fieldDefs = [], jenisDataJudul = 'Templa
     .sort((a, b) => (a.urutan || 0) - (b.urutan || 0))
 
   const headers = activeFields.map(f => f.label)
-  const fieldKeys = activeFields.map(f => f.field_key)
 
-  // Contoh baris sampel agar user mengerti format isian
   const sampleRow = {}
   activeFields.forEach(f => {
+    const opsi = parseOpsiField(f.opsi_pilihan)
     if (f.tipe === 'angka') {
       sampleRow[f.label] = f.field_key.includes('pagu') || f.field_key.includes('realisasi') ? 25000000 : 30
     } else if (f.tipe === 'tanggal') {
-      sampleRow[f.label] = '2026-09-01'
+      sampleRow[f.label] = isSingleDateField(f) ? '1990-05-12' : '2026-09-01 s/d 2026-09-05'
     } else if (f.tipe === 'pilihan') {
-      sampleRow[f.label] = (f.opsi_pilihan && f.opsi_pilihan[0]) || 'Pilihan 1'
+      sampleRow[f.label] = opsi[0] || 'Pilihan 1'
     } else if (f.field_key === 'kode_kro') {
       sampleRow[f.label] = 'ABAC'
     } else if (f.field_key === 'kode_ro') {
@@ -335,17 +452,35 @@ export function generateTemplateExcel({ fieldDefs = [], jenisDataJudul = 'Templa
 
   const wb = XLSX.utils.book_new()
   const ws = XLSX.utils.json_to_sheet([sampleRow], { header: headers })
+  autoFitWorksheet(ws, { minWidth: 18, maxWidth: 48, freezeHeader: true })
   XLSX.utils.book_append_sheet(wb, ws, 'Template Impor')
 
-  // Sheet Petunjuk Pengisian
+  // Daftar opsi dropdown per kolom pilihan agar user mudah menyamakan ketikan di Excel
+  const dropdownRows = activeFields
+    .filter(f => f.tipe === 'pilihan')
+    .map(f => {
+      const opsi = parseOpsiField(f.opsi_pilihan)
+      const bersyarat = typeof f.opsi_bersyarat === 'string'
+        ? (() => { try { return JSON.parse(f.opsi_bersyarat) } catch { return null } })()
+        : f.opsi_bersyarat
+      const teksOpsi = bersyarat?.options
+        ? Object.entries(bersyarat.options).map(([k, v]) => `${k}: ${(v || []).join(', ')}`).join(' | ')
+        : opsi.join(' | ')
+      return [`Pilihan "${f.label}"`, sanitizeCellValue(teksOpsi || '-')]
+    })
+
   const petunjukData = [
-    ['Petunjuk Pengisian Template Impor Data PUSLATKP'],
+    ['Petunjuk Pengisian Template Impor Data PUSLATKP', ''],
     ['Jenis Data', sanitizeCellValue(jenisDataJudul)],
     ['Jumlah Kolom', headers.length],
-    ['Format Tanggal', 'YYYY-MM-DD (Contoh: 2026-09-01) atau format rentang (2026-09-01 s/d 2026-09-05)'],
-    ['PENTING', 'Jangan mengubah urutan maupun nama header baris pertama agar auto-matching akurat.'],
+    ['Format Tanggal Tunggal (mis. Tanggal Lahir)', 'YYYY-MM-DD (Contoh: 1990-05-12)'],
+    ['Format Tanggal Pelatihan', 'YYYY-MM-DD (Contoh: 2026-09-01) atau rentang YYYY-MM-DD s/d YYYY-MM-DD (Contoh: 2026-09-01 s/d 2026-09-05)'],
+    ['Aturan Dropdown / Pilihan', 'Ketikan pada kolom pilihan harus sama persis dengan daftar opsi di bawah (tidak boleh sembarang isi).'],
+    ['PENTING', 'Jangan mengubah urutan maupun nama header baris pertama agar auto-matching akurat. Data yang tidak sesuai format akan ditandai highlight merah saat diunggah.'],
+    ...dropdownRows,
   ]
   const wsPetunjuk = XLSX.utils.aoa_to_sheet(petunjukData)
+  autoFitWorksheet(wsPetunjuk, { minWidth: 28, maxWidth: 90, freezeHeader: false })
   XLSX.utils.book_append_sheet(wb, wsPetunjuk, 'Petunjuk')
 
   const cleanTitle = jenisDataJudul.replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_.-]/g, '')
@@ -359,7 +494,6 @@ export function generateTemplateExcel({ fieldDefs = [], jenisDataJudul = 'Templa
  */
 export async function readExcelFile(file) {
   return new Promise((resolve, reject) => {
-    // Batas unggah Excel bulanan: 30 MiB. Impor server tetap dikirim bertahap agar payload per request kecil.
     const MAX_SIZE = 30 * 1024 * 1024
     if (file.size > MAX_SIZE) {
       return reject(new Error('Ukuran file melebihi batas maksimum 30 MB'))
@@ -369,15 +503,11 @@ export async function readExcelFile(file) {
     reader.onload = (e) => {
       try {
         const data = e.target.result
-        // CSV dibaca sebagai teks apa adanya (raw) supaya kode seperti "001" / NIK tidak berubah jadi angka
         const csv = /\.csv$/i.test(file.name || '')
         const wb = XLSX.read(data, { type: 'array', cellDates: true, ...(csv ? { raw: true } : {}) })
         const sheetName = wb.SheetNames[0]
         const ws = wb.Sheets[sheetName]
-        // Tahan sel gabungan, judul besar di atas tabel, dan judul kolom dua tingkat — lihat lib/bacaTabelExcel.js
         const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, blankrows: true })
-        // Simpan label tampilan dan target hyperlink sebagai teks biasa agar nama seperti "A DIAN.pdf"
-        // tetap terlihat sekaligus punya alamat yang bisa dijadikan tautan di aplikasi.
         const range = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : null
         if (range) {
           for (let r = range.s.r; r <= range.e.r; r++) {
@@ -402,4 +532,3 @@ export async function readExcelFile(file) {
     reader.readAsArrayBuffer(file)
   })
 }
-

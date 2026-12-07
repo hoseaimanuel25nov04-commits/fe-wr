@@ -9,9 +9,11 @@ import Badge from '../components/Badge'
 import { FileValueDisplay } from '../components/DynamicForm'
 import { berkasUntukExcel, tautanDariTeks } from '../lib/tautan'
 import * as XLSX from 'xlsx'
-import { sanitizeRows } from '../lib/excelExport'
-import { Download, Users, Search, Trash2, Copy, AlertTriangle, CheckCircle2, ArrowUpDown } from 'lucide-react'
+import { autoFitWorksheet, sanitizeCellValue, sanitizeRows, sanitizeSheetName } from '../lib/excelExport'
+import { daftarFilterBulanan, parseOpsiField, tanggalCocok, validasiSel } from '../lib/validasiExcel'
+import { Download, Users, Search, Trash2, Copy, AlertTriangle, CheckCircle2, ArrowUpDown, RotateCcw } from 'lucide-react'
 import HapusMassalDialog from '../components/HapusMassalDialog'
+import KkpLoading from '../components/KkpLoading'
 
 const PENDING_MSG = 'Permintaan hapus terkirim ke Admin. Data baru benar-benar terhapus setelah Admin menyetujuinya di menu Permintaan Hapus.'
 
@@ -22,6 +24,8 @@ const PENDING_MSG = 'Permintaan hapus terkirim ke Admin. Data baru benar-benar t
  */
 export default function RekapByNama({ jenisData, fields = [], entries = [], uptList = [], selectedUpt = 'all', periodLabel = '', loading, isAdmin, onChanged, showingPastMonth, selisih = null }) {
   const [search, setSearch] = useState('')
+  const [filterValues, setFilterValues] = useState({})
+  const [localUptFilter, setLocalUptFilter] = useState('')
   const [sortMode, setSortMode] = useState('source')
   const [numericField, setNumericField] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
@@ -30,7 +34,9 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
 
   const showUptColumn = selectedUpt === 'all'
   const uptLabelOf = key => uptList.find(u => u.key === key)?.label || key || '-'
-  const uptLabel = showUptColumn ? `Semua UPT (${uptList.length} Balai)` : uptLabelOf(selectedUpt)
+  const uptLabel = showUptColumn
+    ? (localUptFilter ? uptLabelOf(localUptFilter) : `Semua UPT (${uptList.length} Balai)`)
+    : uptLabelOf(selectedUpt)
 
   const cell = (e, f) => {
     const v = e.data_json?.[f.field_key]
@@ -39,21 +45,35 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
     if (f.field_key === 'nik' && e.nik) return e.nik
     return ''
   }
-  // Untuk export Excel: kolom berkas tidak berguna sebagai id mentah — tampilkan penanda saja.
   const cellForExport = (e, f) => (f.tipe === 'file' ? berkasUntukExcel(cell(e, f)) : cell(e, f))
   const noField = useMemo(() => fields.find(f => /^(no\.?|nomor|nomor urut)$/i.test(String(f.label || '').trim()) || /^(no|nomor|nomor_urut|no_urut)$/i.test(String(f.field_key || '').trim())), [fields])
   const displayFields = useMemo(() => noField ? fields.filter(f => f.field_key !== noField.field_key) : fields, [fields, noField])
 
+  const filterFields = useMemo(() => daftarFilterBulanan(fields), [fields])
+
+  const hasActiveFilter = !!search.trim() || !!localUptFilter || Object.values(filterValues).some(Boolean)
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return entries
-    return entries.filter(e => (showUptColumn && uptLabelOf(e.upt_key).toLowerCase().includes(q)) || fields.some(f => cell(e, f).toLowerCase().includes(q)))
+    return entries.filter(e => {
+      if (showUptColumn && localUptFilter && e.upt_key !== localUptFilter) return false
+      if (!q) return true
+      return (showUptColumn && uptLabelOf(e.upt_key).toLowerCase().includes(q)) || fields.some(f => cell(e, f).toLowerCase().includes(q))
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entries, fields, search, showUptColumn, uptList])
+  }, [entries, fields, search, showUptColumn, localUptFilter, uptList])
+
+  const filteredByFields = useMemo(() => filtered.filter(entry => filterFields.every(({ key, field }) => {
+    const selected = filterValues[key]
+    if (!selected) return true
+    const value = cell(entry, field)
+    if (key === 'tanggal') return tanggalCocok(value, selected)
+    return value.trim().toLowerCase() === selected.trim().toLowerCase()
+  })), [filtered, filterFields, filterValues])
 
   const numericFields = useMemo(() => fields.filter(f => f.field_key !== 'nama' && f.field_key !== 'nik'), [fields])
   const sortedRows = useMemo(() => {
-    const rows = [...filtered]
+    const rows = [...filteredByFields]
     const cmpText = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'id', { sensitivity: 'base', numeric: true })
     const numberOf = value => {
       const raw = String(value ?? '').trim().replace(/[^\d,.-]/g, '')
@@ -92,15 +112,13 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
       })
     }
     return rows
-  }, [filtered, sortMode, numericField, fields, numericFields, noField, showUptColumn, uptList])
+  }, [filteredByFields, sortMode, numericField, fields, numericFields, noField, showUptColumn, uptList])
 
-  // Duplikat: baris dengan UPT, periode & seluruh isi kolom yang sama persis (mis. akibat unggah/impor dua kali).
-  // Baris pertama tiap kelompok dipertahankan, sisanya ditandai duplikat.
   const duplicateIds = useMemo(() => {
     const seen = new Map()
     const dupIds = []
     for (const e of entries) {
-      const key = `${e.upt_key}|${e.period_id}|${fields.map(f => cell(e, f)).join('')}`
+      const key = `${e.upt_key}|${e.period_id}|${fields.map(f => cell(e, f)).join(' ')}`
       if (seen.has(key)) dupIds.push(e.id)
       else seen.set(key, e.id)
     }
@@ -124,15 +142,59 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
   }
 
   function handleExport() {
+    const activeFields = fields.filter(f => f.aktif !== false)
     const rows = sanitizeRows(sortedRows.map(e => Object.fromEntries([
       ...(showUptColumn ? [['UPT', uptLabelOf(e.upt_key)]] : []),
-      ...fields.map(f => [f.label, cellForExport(e, f)]),
+      ...activeFields.map(f => [f.label, cellForExport(e, f)]),
     ])))
-    const header = [...(showUptColumn ? ['UPT'] : []), ...fields.map(f => f.label)]
+    const header = [...(showUptColumn ? ['UPT'] : []), ...activeFields.map(f => f.label)]
     const ws = XLSX.utils.json_to_sheet(rows, { header })
+
+    sortedRows.forEach((entry, rowIndex) => {
+      activeFields.forEach((field, fieldIndex) => {
+        const link = tautanDariTeks(cell(entry, field))
+        if (!link) return
+        const colIndex = fieldIndex + (showUptColumn ? 1 : 0)
+        const address = XLSX.utils.encode_cell({ r: rowIndex + 1, c: colIndex })
+        const c = ws[address]
+        if (!c) return
+        c.t = 's'
+        c.v = sanitizeCellValue(link.label || link.url)
+        c.l = { Target: link.url, Tooltip: link.url }
+      })
+    })
+
+    const numericCols = []
+    const rupiahCols = []
+    activeFields.forEach((f, idx) => {
+      const colIdx = idx + (showUptColumn ? 1 : 0)
+      if (f.tipe === 'angka') {
+        numericCols.push(colIdx)
+        if (/pagu|realisasi|pnbp|rp|rupiah/i.test(`${f.field_key} ${f.label || ''}`)) rupiahCols.push(colIdx)
+      }
+    })
+    autoFitWorksheet(ws, {
+      minWidth: 16,
+      maxWidth: 55,
+      freezeHeader: true,
+      autoFilter: true,
+      numericCols,
+      rupiahCols,
+    })
+
     const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, (jenisData?.judul || 'Data').slice(0, 31))
-    XLSX.writeFile(wb, `DataByName_${jenisData?.judul}_${uptLabel}_${periodLabel}.xlsx`.replace(/\s+/g, '_'))
+    XLSX.utils.book_append_sheet(wb, ws, sanitizeSheetName(jenisData?.judul || 'Data', 'Data'))
+    const fileName = `DataByName_${jenisData?.judul}_${uptLabel}_${periodLabel}.xlsx`
+      .replace(/\s+/g, '_')
+      .replace(/[^a-zA-Z0-9_.-]/g, '')
+    XLSX.writeFile(wb, fileName)
+  }
+
+  function resetFilters() {
+    setSearch('')
+    setFilterValues({})
+    setLocalUptFilter('')
+    setCurrentPage(1)
   }
 
   if (!jenisData) {
@@ -155,7 +217,7 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
             )}
           </h2>
           <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-            {uptLabel} · {periodLabel} · <strong>{entries.length}</strong> baris data hasil unggahan
+            {uptLabel} · {periodLabel} · <strong>{sortedRows.length.toLocaleString('id-ID')}</strong>{hasActiveFilter ? ` dari ${entries.length.toLocaleString('id-ID')}` : ''} baris data
             {duplicateIds.length > 0 && (
               <span className="text-amber-600 dark:text-amber-400"> · {duplicateIds.length} terindikasi duplikat</span>
             )}
@@ -179,17 +241,17 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
           )}
           {isAdmin && (
             <button
-              onClick={() => setDeleteDialog({ mode: 'filtered', ids: filtered.map(e => e.id) })}
-              disabled={filtered.length === 0}
+              onClick={() => setDeleteDialog({ mode: 'filtered', ids: sortedRows.map(e => e.id) })}
+              disabled={sortedRows.length === 0}
               className="btn-secondary text-xs whitespace-nowrap !text-rose-600 dark:!text-rose-400 disabled:opacity-40"
             >
               <Trash2 size={14} />
-              <span>Hapus {search ? 'Hasil Pencarian' : 'Semua'}</span>
+              <span>Hapus {hasActiveFilter ? 'Hasil Filter' : 'Semua'}</span>
             </button>
           )}
           <button
             onClick={handleExport}
-            disabled={filtered.length === 0}
+            disabled={sortedRows.length === 0}
             className="btn-primary text-xs whitespace-nowrap disabled:opacity-40"
           >
             <Download size={14} />
@@ -198,48 +260,112 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
         </div>
       </div>
 
-      {/* Total menonjol + pencocokan dengan Rekap 4 Minggu (lib/selisihByName.js) */}
+      {/* Total menonjol + pencocokan dengan Rekap 4 Minggu */}
       <div className="flex flex-col lg:flex-row gap-3">
         <div className="rounded-xl bg-blue-600 text-white px-5 py-4 flex items-center gap-4 lg:min-w-[260px]">
           <Users size={30} className="opacity-80 flex-shrink-0" />
           <div>
-            <p className="text-xs uppercase tracking-wide text-blue-100">Total Data by Name</p>
-            <p className="text-3xl font-bold font-display tabular-nums leading-tight">{entries.length.toLocaleString('id-ID')}</p>
-            <p className="text-xs text-blue-100">orang · {periodLabel}</p>
+            <p className="text-xs uppercase tracking-wide text-blue-100">
+              {hasActiveFilter ? 'Hasil Filter Data' : 'Total Data by Name'}
+            </p>
+            <p className="text-3xl font-bold font-display tabular-nums leading-tight">{sortedRows.length.toLocaleString('id-ID')}</p>
+            <p className="text-xs text-blue-100">
+              orang · {periodLabel}{hasActiveFilter ? ` (dari ${entries.length.toLocaleString('id-ID')})` : ''}
+            </p>
           </div>
         </div>
         {selisih && <SelisihPanel selisih={selisih} uptLabelOf={uptLabelOf} showUpt={showUptColumn} />}
       </div>
 
-      <div className="relative max-w-sm w-full">
-        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-        <input
-          type="text"
-          placeholder="Cari di semua kolom..."
-          value={search}
-          onChange={e => { setSearch(e.target.value); setCurrentPage(1) }}
-          className="form-input pl-8 text-xs py-1.5 w-full"
-        />
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
-        <ArrowUpDown size={15} aria-hidden="true" />
-        <label htmlFor="byname-sort" className="font-medium">Urutkan</label>
-        <select id="byname-sort" value={sortMode} onChange={e => { setSortMode(e.target.value); setCurrentPage(1) }} className="form-select text-xs py-1.5 w-auto">
-          <option value="source">Urutan data {noField ? '/ kolom No' : '/ impor Excel'}</option>
-          <option value="name-asc">Nama A–Z</option>
-          <option value="name-desc">Nama Z–A</option>
-          <option value="number-asc">Angka terkecil–terbesar</option>
-          <option value="number-desc">Angka terbesar–terkecil</option>
-        </select>
-        {(sortMode === 'number-asc' || sortMode === 'number-desc') && (
-          <select aria-label="Kolom angka untuk pengurutan" value={numericField || noField?.field_key || numericFields[0]?.field_key || ''} onChange={e => { setNumericField(e.target.value); setCurrentPage(1) }} className="form-select text-xs py-1.5 w-auto max-w-[220px]">
-            {numericFields.map(f => <option key={f.field_key} value={f.field_key}>{f.label}</option>)}
-          </select>
+      {/* Filter Data Bulanan: Tanggal Pelatihan, UPT, Bidang Pelatihan, Provinsi, Jenis Kelamin */}
+      <div className="flex flex-wrap items-end gap-3 p-3 rounded-xl bg-gray-50/70 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800">
+        {showUptColumn && isAdmin && uptList.length > 0 && (
+          <label className="grid gap-1 text-xs text-gray-600 dark:text-gray-300 min-w-[170px]">
+            <span className="font-medium">UPT / Satker</span>
+            <select
+              value={localUptFilter}
+              onChange={e => { setLocalUptFilter(e.target.value); setCurrentPage(1) }}
+              className="form-select text-xs"
+            >
+              <option value="">Semua UPT</option>
+              {uptList.map(u => <option key={u.key} value={u.key}>{u.label}</option>)}
+            </select>
+          </label>
+        )}
+        {filterFields.map(({ key, field }) => {
+          const entryValues = entries.map(entry => cell(entry, field).trim()).filter(Boolean)
+          const optionValues = parseOpsiField(field.opsi_pilihan)
+          const values = [...new Set([...optionValues, ...entryValues])].sort((a, b) => a.localeCompare(b, 'id'))
+          return (
+            <label key={key} className="grid gap-1 text-xs text-gray-600 dark:text-gray-300 min-w-[150px]">
+              <span className="font-medium">{field.label}</span>
+              {key === 'tanggal' ? (
+                <input
+                  type="date"
+                  value={filterValues[key] || ''}
+                  onChange={e => { setFilterValues(v => ({ ...v, [key]: e.target.value })); setCurrentPage(1) }}
+                  className="form-input text-xs"
+                />
+              ) : (
+                <select
+                  value={filterValues[key] || ''}
+                  onChange={e => { setFilterValues(v => ({ ...v, [key]: e.target.value })); setCurrentPage(1) }}
+                  className="form-select text-xs"
+                >
+                  <option value="">Semua</option>
+                  {values.map(value => <option key={value} value={value}>{value}</option>)}
+                </select>
+              )}
+            </label>
+          )
+        })}
+        {hasActiveFilter && (
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="btn-secondary text-xs py-1.5 px-2.5 self-end"
+            title="Reset semua filter"
+          >
+            <RotateCcw size={13} />
+            <span>Reset</span>
+          </button>
         )}
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative max-w-sm w-full">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input
+            type="text"
+            placeholder="Cari di semua kolom..."
+            value={search}
+            onChange={e => { setSearch(e.target.value); setCurrentPage(1) }}
+            className="form-input pl-8 text-xs py-1.5 w-full"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+          <ArrowUpDown size={15} aria-hidden="true" />
+          <label htmlFor="byname-sort" className="font-medium">Urutkan</label>
+          <select id="byname-sort" value={sortMode} onChange={e => { setSortMode(e.target.value); setCurrentPage(1) }} className="form-select text-xs py-1.5 w-auto">
+            <option value="source">Urutan data {noField ? '/ kolom No' : '/ impor Excel'}</option>
+            <option value="name-asc">Nama A–Z</option>
+            <option value="name-desc">Nama Z–A</option>
+            <option value="number-asc">Angka terkecil–terbesar</option>
+            <option value="number-desc">Angka terbesar–terkecil</option>
+          </select>
+          {(sortMode === 'number-asc' || sortMode === 'number-desc') && (
+            <select aria-label="Kolom angka untuk pengurutan" value={numericField || noField?.field_key || numericFields[0]?.field_key || ''} onChange={e => { setNumericField(e.target.value); setCurrentPage(1) }} className="form-select text-xs py-1.5 w-auto max-w-[220px]">
+              {numericFields.map(f => <option key={f.field_key} value={f.field_key}>{f.label}</option>)}
+            </select>
+          )}
+        </div>
+      </div>
+
       <div className="overflow-x-auto border border-gray-100 dark:border-gray-800 rounded-xl">
+        {loading ? (
+          <KkpLoading label="Memuat data bulanan…" />
+        ) : (
         <table className="text-xs text-left" style={{ minWidth: 'max-content', width: '100%' }}>
           <thead>
             <tr className="bg-gray-50 dark:bg-gray-800/60 text-gray-500 dark:text-gray-400 font-semibold uppercase tracking-wide border-b border-gray-200 dark:border-gray-700">
@@ -252,14 +378,12 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-            {loading ? (
-              <tr><td colSpan={displayFields.length + 2 + (showUptColumn ? 1 : 0)} className="px-4 py-8 text-center text-gray-400">Memuat data…</td></tr>
-            ) : paginated.length === 0 ? (
+            {paginated.length === 0 ? (
               <tr>
                 <td colSpan={displayFields.length + 2 + (showUptColumn ? 1 : 0)} className="px-4 py-8 text-center text-gray-400">
                   {entries.length === 0
                     ? (showUptColumn ? `Belum ada UPT yang mengunggah data untuk ${periodLabel}.` : `${uptLabel} belum mengunggah data untuk ${periodLabel}.`)
-                    : 'Tidak ada data yang cocok dengan pencarian.'}
+                    : 'Tidak ada data yang cocok dengan filter / pencarian.'}
                 </td>
               </tr>
             ) : (
@@ -269,15 +393,29 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
                   {showUptColumn && (
                     <td className="px-3 py-2.5 whitespace-nowrap font-medium text-gray-700 dark:text-gray-300">{uptLabelOf(e.upt_key)}</td>
                   )}
-                  {displayFields.map(f => (
-                    <td key={f.id || f.field_key} className="px-3 py-2.5 whitespace-nowrap text-gray-700 dark:text-gray-300">
-                      {f.tipe === 'file'
-                        ? <FileValueDisplay id={cell(e, f)} />
-                        : tautanDariTeks(cell(e, f))
-                          ? <a href={tautanDariTeks(cell(e, f)).url} target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 hover:underline break-all" title={tautanDariTeks(cell(e, f)).url}>{tautanDariTeks(cell(e, f)).label || tautanDariTeks(cell(e, f)).url}</a>
-                          : cell(e, f) || <span className="text-gray-300 dark:text-gray-600">-</span>}
-                    </td>
-                  ))}
+                  {displayFields.map(f => {
+                    const rawVal = cell(e, f)
+                    const check = (f.tipe === 'tanggal' || f.tipe === 'pilihan') && rawVal
+                      ? validasiSel(rawVal, f, e.data_json || {}, fields, { checkRequired: false })
+                      : { ok: true }
+                    return (
+                      <td
+                        key={f.id || f.field_key}
+                        title={!check.ok ? check.error : undefined}
+                        className={`px-3 py-2.5 whitespace-nowrap ${
+                          !check.ok
+                            ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 ring-1 ring-inset ring-rose-300 font-medium'
+                            : 'text-gray-700 dark:text-gray-300'
+                        }`}
+                      >
+                        {f.tipe === 'file'
+                          ? <FileValueDisplay id={rawVal} />
+                          : tautanDariTeks(rawVal)
+                            ? <a href={tautanDariTeks(rawVal).url} target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 hover:underline break-all" title={tautanDariTeks(rawVal).url}>{tautanDariTeks(rawVal).label || tautanDariTeks(rawVal).url}</a>
+                            : rawVal || <span className="text-gray-300 dark:text-gray-600">-</span>}
+                      </td>
+                    )
+                  })}
                   <td className="px-3 py-2.5 whitespace-nowrap">
                     {e.status && (
                       <Badge variant={e.status === 'disetujui' ? 'success' : e.status === 'ditolak' ? 'danger' : 'warning'}>
@@ -290,9 +428,10 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
             )}
           </tbody>
         </table>
+        )}
       </div>
 
-      {filtered.length > 0 && (
+      {sortedRows.length > 0 && (
         <div className="flex items-center justify-between px-3 py-2.5 bg-gray-50/50 dark:bg-gray-900/30 rounded-xl text-xs text-gray-500 dark:text-gray-400 flex-wrap gap-2">
           <div className="flex items-center gap-2">
             <span>Tampilkan</span>
@@ -303,7 +442,7 @@ export default function RekapByNama({ jenisData, fields = [], entries = [], uptL
             >
               {[25, 50, 100, 250].map(n => <option key={n} value={n}>{n} baris</option>)}
             </select>
-            <span>dari <strong>{filtered.length}</strong> baris</span>
+            <span>dari <strong>{sortedRows.length.toLocaleString('id-ID')}</strong> baris</span>
           </div>
           <div className="flex items-center gap-1">
             <button

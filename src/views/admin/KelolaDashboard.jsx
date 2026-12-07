@@ -35,7 +35,7 @@ function ItemsEditor({ items, onChange, jenisData, fieldsOf, pilihanOf, label })
         <div key={i} className="flex gap-2 items-center">
           <select className="form-select text-xs flex-1" value={it.jd} onChange={e => set(i, { jd: e.target.value, field: '', where: undefined })}>
             <option value="">— jenis data —</option>
-            {jenisData.map(j => <option key={j.key} value={j.key}>{j.judul}</option>)}
+            {jenisData.map(j => <option key={j.key} value={j.key}>{j.judul} ({j.level_utama === 'bulan' ? 'Bulanan' : 'Mingguan'})</option>)}
           </select>
           <select className="form-select text-xs flex-1" value={it.field} onChange={e => set(i, { field: e.target.value })} disabled={!it.jd}>
             <option value="">— kolom angka —</option>
@@ -77,9 +77,9 @@ export default function KelolaDashboard() {
     const [{ data: w }, { data: jds }, { data: f }] = await Promise.all([
       db.from('dashboard_widgets').select('*').order('urutan'),
       db.from('jenis_data').select('*').eq('aktif', true).order('created_at'),
-      db.from('field_definitions').select('*').eq('aktif', true).eq('level', 'minggu').order('urutan'),
+      db.from('field_definitions').select('*').eq('aktif', true).in('level', ['minggu', 'bulan']).order('urutan'),
     ])
-    setSaved(w || []); setJenisData((jds || []).filter(j => j.level_utama === 'minggu')); setFieldDefs(f || [])
+    setSaved(w || []); setJenisData(jds || []); setFieldDefs(f || [])
     setLoading(false)
   }
   useEffect(() => { load() }, [])
@@ -91,9 +91,11 @@ export default function KelolaDashboard() {
     const j = jenisData.find(x => x.key === key)
     if (!j) return []
     const milik = fieldDefs.filter(f => f.jenis_data_id === j.id)
-    const adaJudul = milik.some(f => peranKolom(petaPeran, j.id, f.field_key) === 'judul')
+    const adaJudul = milik.some(f => peranKolom(petaPeran, j.id, f.field_key) === 'judul' || f.field_key === 'nama_pelatihan')
+    const isByNameBulan = j.level_utama === 'bulan' && j.mode_bulanan === 'rincian' && j.key !== 'data_belanja_modal'
     return [
       ...(adaJudul ? [{ field_key: FIELD_PELATIHAN, label: LABEL_PELATIHAN }] : []),
+      ...(isByNameBulan ? [{ field_key: 'jumlah_peserta', label: 'Jumlah peserta / baris (Data per Nama)' }] : []),
       ...milik.filter(f => f.tipe === 'angka'),
     ]
   }

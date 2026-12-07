@@ -9,6 +9,7 @@ import { notify, confirmDialog, notifyDihapus } from '../../lib/dialog'
 import { formatPeriodLabel } from '../../lib/periods'
 import Modal from '../../components/Modal'
 import Badge from '../../components/Badge'
+import KkpLoading from '../../components/KkpLoading'
 import {
   UploadCloud, FileText, FileSpreadsheet, Download, Eye,
   Trash2, Plus, AlertCircle, CheckCircle2, Clock, Calendar,
@@ -282,10 +283,7 @@ export default function BulanUploadView({
         </div>
 
         {loading ? (
-          <div className="flex justify-center items-center py-16">
-            <Loader2 size={24} className="animate-spin text-purple-600" />
-            <span className="ml-2 text-xs text-gray-500">Memuat berkas...</span>
-          </div>
+          <KkpLoading label="Memuat berkas bulanan…" />
         ) : documents.length === 0 ? (
           <div className="py-14 text-center px-4">
             <div className="w-14 h-14 mx-auto rounded-full bg-purple-50 dark:bg-purple-950/40 border border-purple-100 dark:border-purple-900/50 flex items-center justify-center mb-3">

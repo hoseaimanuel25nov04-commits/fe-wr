@@ -22,6 +22,8 @@ import { isPeriodLocked, formatTanggal } from '../../lib/deadline'
 import { formatPeriodLabel, sortPeriods, weeksOfMonth, weeksOfQuarter, weeksOfYear, pickCurrentPeriod } from '../../lib/periods'
 import { matchColumns, convertRows } from '../../lib/columnMatcher'
 import { readExcelFile, exportDataEntries, exportRekapNilai, generateTemplateExcel, exportAgregasiBreakdown } from '../../lib/excelExport'
+import { daftarFilterBulanan, parseOpsiField, tanggalCocok, validasiSemuaBarisExcel } from '../../lib/validasiExcel'
+import KkpLoading from '../../components/KkpLoading'
 import { tautanDariTeks } from '../../lib/tautan'
 import {
   Upload, Plus, Download, CheckCircle2, AlertTriangle, AlertCircle,
@@ -157,23 +159,39 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
   const [importReport, setImportReport] = useState(null)
   const [formValues, setFormValues] = useState({})
   const [searchEntries, setSearchEntries] = useState('')
+  const [monthlyFilters, setMonthlyFilters] = useState({})
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(50)
   const fileRef = useRef()
   // Hapus massal: { kind: 'rekap' | 'entries', count } — data masuk Tempat Sampah
   const [clearDialog, setClearDialog] = useState(null)
 
+  const monthlyFilterFields = useMemo(() => daftarFilterBulanan(fieldDefs), [fieldDefs])
+  const hasMonthlyFilter = useMemo(() => Object.values(monthlyFilters).some(Boolean), [monthlyFilters])
+
   const filteredEntries = useMemo(() => {
     if (serverPagedEntries) return entries
-    if (!searchEntries.trim()) return entries
-    const q = searchEntries.toLowerCase()
+    const q = searchEntries.trim().toLowerCase()
     return entries.filter(e => {
-      const nama = (e.nama || e.data_json?.nama || '').toLowerCase()
-      const nik = (e.nik || e.data_json?.nik || '').toLowerCase()
-      const jsonStr = JSON.stringify(e.data_json || {}).toLowerCase()
-      return nama.includes(q) || nik.includes(q) || jsonStr.includes(q)
+      if (q) {
+        const nama = (e.nama || e.data_json?.nama || '').toLowerCase()
+        const nik = (e.nik || e.data_json?.nik || '').toLowerCase()
+        const jsonStr = JSON.stringify(e.data_json || {}).toLowerCase()
+        if (!nama.includes(q) && !nik.includes(q) && !jsonStr.includes(q)) return false
+      }
+      for (const { key, field } of monthlyFilterFields) {
+        const selected = monthlyFilters[key]
+        if (!selected) continue
+        const val = String(e.data_json?.[field.field_key] ?? '')
+        if (key === 'tanggal') {
+          if (!tanggalCocok(val, selected)) return false
+        } else if (val.trim().toLowerCase() !== selected.trim().toLowerCase()) {
+          return false
+        }
+      }
+      return true
     })
-  }, [entries, searchEntries, serverPagedEntries])
+  }, [entries, searchEntries, serverPagedEntries, monthlyFilterFields, monthlyFilters])
 
   const totalEntryCount = serverPagedEntries ? entriesTotal : filteredEntries.length
   const totalPages = Math.max(1, Math.ceil(totalEntryCount / pageSize))
@@ -210,7 +228,7 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
 
   useEffect(() => {
     setCurrentPage(1)
-  }, [searchEntries, activePeriod?.id, currentUptKey])
+  }, [searchEntries, hasMonthlyFilter, activePeriod?.id, currentUptKey])
 
   // Deadline TIDAK mengunci: UPT tetap boleh mengisi, tetapi datanya ditandai "Terlambat" (merah).
   const pastDeadline = !!activePeriod && !isAdmin && isPeriodLocked(activePeriod.deadline)
@@ -234,7 +252,7 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
     if (activePeriod && jenisData && !needsUptSelection) {
       loadData()
     }
-  }, [activePeriod?.id, jenisData.id, activeLevel, currentUptKey, needsUptSelection, currentPage, pageSize, searchEntries])
+  }, [activePeriod?.id, jenisData.id, activeLevel, currentUptKey, needsUptSelection, currentPage, pageSize, searchEntries, hasMonthlyFilter])
 
   async function loadPeriods() {
     setLoadingPeriods(true)
@@ -440,7 +458,7 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
         .order('created_at')
         .order('id')
       if (!isAllUpt) q = q.eq('upt_key', currentUptKey)
-      const useServerPagination = !isAllUpt
+      const useServerPagination = !isAllUpt && !hasMonthlyFilter
       if (useServerPagination) q = q.limit(pageSize).offset((currentPage - 1) * pageSize).withCount().search(searchEntries)
       const [entryResult, entriMenunggu] = await Promise.all([q, loadEditMenunggu('data_entries')])
       const entData = entryResult.data
@@ -515,7 +533,7 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
   }
 
   async function downloadAllMonthlyEntries() {
-    let exportEntries = entries
+    let exportEntries = serverPagedEntries ? entries : filteredEntries
     if (serverPagedEntries) {
       exportEntries = []
       const batchSize = 1000
@@ -1098,6 +1116,11 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
   async function handleImportConfirm(mapping) {
     if (!mappingData) return
     if (activeLevel === 'minggu') return imporMingguan(mapping)
+    const check = validasiSemuaBarisExcel(mappingData.rows, mapping, fieldDefs, (mappingData.barisJudul || 1) + 1)
+    if (check.invalidRowCount > 0) {
+      notify(`Terdapat ${check.invalidRowCount} baris dengan format tidak sesuai ketentuan (ditandai highlight merah). Perbaiki file Excel terlebih dahulu.`, 'error')
+      return
+    }
     setSaving(true)
     const { entries: converted, extraKeys } = convertRows(mappingData.rows, mapping, fieldDefs)
     const dataRows = []
@@ -1426,7 +1449,9 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
   if (langsungBaris) {
     return barisModalOpen ? barisModal : (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
-        <Loader2 className="animate-spin text-white" size={28} />
+        <div className="rounded-2xl bg-white dark:bg-gray-900 px-8 py-6 shadow-xl">
+          <KkpLoading className="py-2" label="Memuat formulir…" />
+        </div>
       </div>
     )
   }
@@ -1566,9 +1591,7 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
 
       {/* KONTEN BERDASARKAN LEVEL */}
       {loadingPeriods ? (
-        <div className="flex justify-center py-16">
-          <Loader2 size={28} className="animate-spin text-gray-400" />
-        </div>
+        <KkpLoading className="py-16" label="Memuat periode data…" />
       ) : !activePeriod ? (
         <div className="card p-10 text-center text-gray-400 dark:text-gray-500">
           <Calendar size={36} className="mx-auto mb-3 opacity-30" />
@@ -1628,9 +1651,49 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
               </div>
             )}
 
-            {/* Search */}
-            {entries.length > 0 && (
-              <div className="px-4 py-3 border-b border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-900/30">
+            {/* Search & Filter Data Bulanan (Tanggal Pelatihan, Bidang Pelatihan, Provinsi, Jenis Kelamin) */}
+            {(entries.length > 0 || hasMonthlyFilter) && (
+              <div className="px-4 py-3 border-b border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-900/30 space-y-2.5">
+                {monthlyFilterFields.length > 0 && (
+                  <div className="flex flex-wrap items-end gap-2.5">
+                    {monthlyFilterFields.map(({ key, field }) => {
+                      const entryVals = entries.map(e => String(e.data_json?.[field.field_key] ?? '').trim()).filter(Boolean)
+                      const optVals = parseOpsiField(field.opsi_pilihan)
+                      const values = [...new Set([...optVals, ...entryVals])].sort((a, b) => a.localeCompare(b, 'id'))
+                      return (
+                        <label key={key} className="grid gap-1 text-[11px] text-gray-600 dark:text-gray-300 min-w-[140px]">
+                          <span className="font-medium">{field.label}</span>
+                          {key === 'tanggal' ? (
+                            <input
+                              type="date"
+                              value={monthlyFilters[key] || ''}
+                              onChange={e => setMonthlyFilters(prev => ({ ...prev, [key]: e.target.value }))}
+                              className="form-input text-xs py-1"
+                            />
+                          ) : (
+                            <select
+                              value={monthlyFilters[key] || ''}
+                              onChange={e => setMonthlyFilters(prev => ({ ...prev, [key]: e.target.value }))}
+                              className="form-select text-xs py-1"
+                            >
+                              <option value="">Semua</option>
+                              {values.map(v => <option key={v} value={v}>{v}</option>)}
+                            </select>
+                          )}
+                        </label>
+                      )
+                    })}
+                    {hasMonthlyFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setMonthlyFilters({})}
+                        className="btn-secondary text-xs py-1 px-2.5"
+                      >
+                        <X size={12} /> Reset Filter
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div className="relative max-w-sm">
                   <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
@@ -1645,9 +1708,7 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
             )}
 
             {loading ? (
-              <div className="flex justify-center py-12">
-                <Loader2 size={24} className="animate-spin text-gray-400" />
-              </div>
+              <KkpLoading label="Memuat data bulanan…" />
             ) : filteredEntries.length === 0 ? (
               <div className="text-center py-14 text-gray-400 dark:text-gray-500">
                 <FileSpreadsheet size={40} className="mx-auto mb-3 opacity-30" />
@@ -1784,7 +1845,7 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
             </div>
 
             {loading ? (
-              <div className="flex justify-center py-10"><Loader2 size={24} className="animate-spin text-gray-400" /></div>
+              <KkpLoading label="Memuat data mingguan…" />
             ) : isAllUpt ? (
               <div className="text-center py-14 text-gray-400 dark:text-gray-500">
                 <Building2 size={32} className="mx-auto mb-3 opacity-30" />
@@ -1995,7 +2056,7 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
             </div>
 
             {loading ? (
-              <div className="flex justify-center py-10"><Loader2 size={24} className="animate-spin text-gray-400" /></div>
+              <KkpLoading label="Menghitung rekapitulasi…" />
             ) : (
               <>
                 {/* Summary Cards */}
@@ -2147,14 +2208,15 @@ export default function PeriodeTabs({ jenisData, allJenisData = [], onSaved, ini
       <Modal
         open={uploadModal}
         onClose={() => { if (!saving) { setUploadModal(false); setMappingData(null); setImportProgress(null) } }}
-        title="Cocokkan Kolom Excel"
-        maxWidth="max-w-2xl"
+        title="Cocokkan Kolom & Validasi Excel"
+        maxWidth="max-w-5xl"
       >
         {mappingData && (
           <ColumnMappingScreen
             excelHeaders={mappingData.headers}
             fieldDefs={fieldsAnggaran.filter(f => f.tipe !== 'file')}
             initialMapping={mappingData.initialMapping}
+            rows={mappingData.rows}
             barisJudul={mappingData.barisJudul}
             jumlahBaris={mappingData.rows.length}
             onConfirm={handleImportConfirm}

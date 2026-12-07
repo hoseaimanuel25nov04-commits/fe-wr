@@ -11,8 +11,9 @@ import Modal from '../../components/Modal'
 import PilihJenisData from './PilihJenisData'
 import PeriodeTabs, { isBulananJenisData } from './PeriodeTabs'
 import RekapBulanan from '../RekapBulanan'
+import KkpLoading from '../../components/KkpLoading'
 import { db } from '../../lib/db'
-import { Plus, Loader2, Database } from 'lucide-react'
+import { Plus, Database } from 'lucide-react'
 
 export default function InputBulananPage({ jenisDataId } = {}) {
   const [modalOpen, setModalOpen] = useState(false)
@@ -48,12 +49,7 @@ export default function InputBulananPage({ jenisDataId } = {}) {
 
   // Mode jenis data spesifik: loading
   if (jenisDataId && fixedLoading) {
-    return (
-      <div className="flex items-center justify-center h-48 text-gray-400">
-        <Loader2 size={24} className="animate-spin mr-2" />
-        Memuat jenis data...
-      </div>
-    )
+    return <KkpLoading className="h-64" label="Memuat data bulanan…" />
   }
 
   // Mode jenis data spesifik: tidak ditemukan

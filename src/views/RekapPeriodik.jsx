@@ -8,8 +8,9 @@ import { useState, useEffect, useMemo } from 'react'
 import { db, getFeatures } from '../lib/db'
 import { useAuth } from '../AuthContext'
 import StatCard from '../components/StatCard'
+import KkpLoading from '../components/KkpLoading'
 import * as XLSX from 'xlsx'
-import { sanitizeRows } from '../lib/excelExport'
+import { autoFitWorksheet, sanitizeRows, sanitizeSheetName } from '../lib/excelExport'
 import { agregasiOf, applyAgregasi, combineUpt, AGREGASI_SHORT } from '../lib/agregasi'
 import { buatSaringan } from '../lib/saringBaris'
 import {
@@ -200,7 +201,14 @@ export default function RekapPeriodik() {
       row[`Total ${periodLabel}`] = m.total
       return row
     }))
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ringkasan), 'Ringkasan')
+    const wsRingkasan = XLSX.utils.json_to_sheet(ringkasan)
+    autoFitWorksheet(wsRingkasan, {
+      minWidth: 16,
+      maxWidth: 48,
+      freezeHeader: true,
+      numericCols: Array.from({ length: subs.length + 1 }, (_, i) => i + 1),
+    })
+    XLSX.utils.book_append_sheet(wb, wsRingkasan, 'Ringkasan')
 
     jdTables.forEach(t => {
       if (!t.fields.length) return
@@ -214,11 +222,22 @@ export default function RekapPeriodik() {
         t.fields.forEach(f => { row[f.label] = t.grand[f.field_key] })
         data.push(row)
       }
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sanitizeRows(data)), t.jd.judul.slice(0, 31))
+      const ws = XLSX.utils.json_to_sheet(sanitizeRows(data))
+      const numericCols = [1, ...t.fields.map((_, idx) => idx + 2)]
+      const rupiahCols = t.fields.map((f, idx) => (isRp(f) ? idx + 2 : -1)).filter(i => i >= 0)
+      autoFitWorksheet(ws, {
+        minWidth: 16,
+        maxWidth: 52,
+        freezeHeader: true,
+        autoFilter: true,
+        numericCols,
+        rupiahCols,
+      })
+      XLSX.utils.book_append_sheet(wb, ws, sanitizeSheetName(t.jd.judul, 'Rekap'))
     })
 
     const who = isAdmin ? (uptFilter === 'all' ? 'SemuaUPT' : (uptList.find(u => u.key === uptFilter)?.label || uptFilter)) : (uptList.find(u => u.key === uptKey)?.label || uptKey)
-    XLSX.writeFile(wb, `Rekap_${periodLabel}_${who}.xlsx`.replace(/\s+/g, '_'))
+    XLSX.writeFile(wb, `Rekap_${periodLabel}_${who}.xlsx`.replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_.-]/g, ''))
   }
 
   const loading = loadingMeta || loadingRows
@@ -307,7 +326,7 @@ export default function RekapPeriodik() {
       </div>
 
       {loading ? (
-        <div className="card flex justify-center py-12"><Loader2 className="animate-spin text-gray-400" /></div>
+        <div className="card"><KkpLoading label="Memuat data rekap periodik…" /></div>
       ) : (
         <>
           {/* Kartu ringkasan */}

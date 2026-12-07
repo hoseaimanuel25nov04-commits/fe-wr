@@ -16,7 +16,8 @@ import AdminPeriodRecap from '../../components/AdminPeriodRecap'
 import Modal from '../../components/Modal'
 import PilihJenisData from './PilihJenisData'
 import ImporWeeklyReport from './ImporWeeklyReport'
-import { Plus, FileSpreadsheet, Loader2, Database } from 'lucide-react'
+import KkpLoading from '../../components/KkpLoading'
+import { Plus, FileSpreadsheet, Database } from 'lucide-react'
 
 /** Tombol Edit/Isi di tabel rekap: hanya form satu baris (PeriodeTabs mode langsungBaris), tanpa popup input. */
 function EditBarisLangsung({ target, onSelesai }) {
@@ -90,12 +91,7 @@ export default function InputMingguanPage({ jenisDataId } = {}) {
 
   // Mode jenis data spesifik: loading
   if (jenisDataId && fixedLoading) {
-    return (
-      <div className="flex items-center justify-center h-48 text-gray-400">
-        <Loader2 size={24} className="animate-spin mr-2" />
-        Memuat jenis data...
-      </div>
-    )
+    return <KkpLoading className="h-64" label="Memuat data mingguan…" />
   }
 
   // Mode jenis data spesifik: tidak ditemukan

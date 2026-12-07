@@ -12,8 +12,9 @@ import {
 } from '../../lib/periods'
 import { exportAgregasiBreakdown } from '../../lib/excelExport'
 import { isRupiahField } from '../../lib/angka'
+import KkpLoading from '../../components/KkpLoading'
 import {
-  Calculator, Download, Loader2, TrendingUp, CheckCircle2,
+  Calculator, Download, TrendingUp, CheckCircle2,
   AlertTriangle, ChevronDown, ChevronRight
 } from 'lucide-react'
 
@@ -217,9 +218,7 @@ export default function BulanAgregatView({
 
         {expanded && (
           loading ? (
-            <div className="flex justify-center py-10">
-              <Loader2 size={24} className="animate-spin text-gray-400" />
-            </div>
+            <KkpLoading label="Memuat data bulanan…" />
           ) : weekRows.length === 0 ? (
             <div className="text-center py-10 text-gray-400 dark:text-gray-500">
               <Calculator size={32} className="mx-auto mb-2 opacity-30" />

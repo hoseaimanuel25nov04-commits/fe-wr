@@ -11,6 +11,7 @@ import Badge from '../../components/Badge'
 import { exportGabunganSemuaUPT } from '../../lib/excelExport'
 import { formatPeriodLabel } from '../../lib/periods'
 import AdminPeriodRecap from '../../components/AdminPeriodRecap'
+import KkpLoading from '../../components/KkpLoading'
 import {
   Download, FileSpreadsheet, Loader2, Filter,
   CheckCircle2, AlertTriangle, Building2, Calendar, Link2
@@ -311,9 +312,7 @@ export default function RekapEksporSemuaUPT() {
         subtitle={isMonth ? 'Menampilkan jumlah baris rincian data per-orang yang telah diinput UPT' : 'Menampilkan jumlah minggu terisi dan total akumulasi nilai per UPT'}
       >
         {loading ? (
-          <div className="flex justify-center py-12">
-            <Loader2 size={28} className="animate-spin text-gray-400" />
-          </div>
+          <KkpLoading label="Memuat status pengisian UPT…" />
         ) : rekapStatus.length === 0 ? (
           <p className="text-center py-8 text-sm text-gray-400">Tidak ada data UPT aktif.</p>
         ) : (

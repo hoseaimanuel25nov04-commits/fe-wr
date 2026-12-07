@@ -7,6 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { db, fieldFiles } from '../lib/db'
 import { formatAngka, formatKetikan, isRupiahField, parseAngka } from '../lib/angka'
+import { isSingleDateField, parseOpsiField } from '../lib/validasiExcel'
 import { notify } from '../lib/dialog'
 import { isTautan } from '../lib/tautan'
 import { Link2, Lock, Paperclip } from 'lucide-react'
@@ -249,9 +250,9 @@ export function FieldInput({ field, value, onChange, disabled, idPrefix = '', je
       )
 
     case 'tanggal': {
-      // Kolom yang memang satu titik waktu (mis. "Dokumen Kontrak: Tanggal Mulai/Selesai", "Tanggal Awal/Akhir")
-      // -> satu tanggal saja
-      if (/tanggal (mulai|selesai|awal|akhir)/i.test(field.label || '') || /_(mulai|selesai|awal|akhir)(_|$)/.test(field.field_key)) {
+      // Kolom yang memang satu titik waktu (mis. Tanggal Lahir, Dokumen Kontrak: Tanggal Mulai/Selesai, Tanggal Awal/Akhir)
+      // -> satu tanggal saja tanpa "Sampai (Opsional)"
+      if (isSingleDateField(field)) {
         return (
           <input
             id={`${idPrefix}field-${field.field_key}`}
@@ -325,7 +326,7 @@ export function FieldInput({ field, value, onChange, disabled, idPrefix = '', je
       // Opsi bersyarat: kolom pilihan lain yang opsinya berbeda tergantung nilai kolom "depends_on" di baris yang sama
       // (mis. "Jenjang Jabatan" opsinya beda untuk Instruktur vs Widyaiswara). Dikonfigurasi lewat field.opsi_bersyarat.
       // field.opsiLabel (opsional): teks tampilan per nilai, mis. { ABAC: 'ABAC — Tenaga Kepelatihan' }
-      let opsi = field.opsi_pilihan || []
+      let opsi = parseOpsiField(field.opsi_pilihan)
       let waitingOn = null
       if (field.opsi_bersyarat?.depends_on) {
         const driverKey = field.opsi_bersyarat.depends_on

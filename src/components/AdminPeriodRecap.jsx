@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { db } from '../lib/db'
 import Badge from './Badge'
 import { FileValueDisplay } from './DynamicForm'
+import KkpLoading from './KkpLoading'
 import {
   formatPeriodLabel,
   labelBulan,
@@ -505,7 +506,7 @@ export default function AdminPeriodRecap({ compact = false, levelFilter = null, 
           </div>
         </div>
         {loading ? (
-          <div className="flex justify-center py-10"><Loader2 className="animate-spin text-gray-400" /></div>
+          <KkpLoading label="Memuat data mingguan…" />
         ) : (
           <table className="w-full text-sm">
             <thead>
@@ -591,7 +592,9 @@ export default function AdminPeriodRecap({ compact = false, levelFilter = null, 
             {aksiHeader}
             </div>
           </div>
-          {punyaKodeRO(detailFields) ? (
+          {loading ? (
+            <KkpLoading label="Memuat data mingguan…" />
+          ) : punyaKodeRO(detailFields) ? (
             // Data Anggaran: satu baris per UPT & Kode RO (Pagu Total, Realisasi), klik untuk membuka rinciannya
             <div className="p-3 space-y-3">
               {detailRows.some(r => r.hasData) ? (

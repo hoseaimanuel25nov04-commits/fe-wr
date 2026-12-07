@@ -17,6 +17,7 @@ import {
   weeksOfMonth,
 } from '../lib/periods'
 import * as XLSX from 'xlsx'
+import { autoFitWorksheet, sanitizeRows, sanitizeSheetName } from '../lib/excelExport'
 import { weekValues, applyAgregasi, agregasiOf, aggregateRows, combineUpt } from '../lib/agregasi'
 import {
   Building2, Database, Download, Filter,
@@ -24,6 +25,7 @@ import {
   ChevronRight, Calculator, FileText, Loader2, GraduationCap
 } from 'lucide-react'
 import RekapByNama from './RekapByNama'
+import KkpLoading from '../components/KkpLoading'
 import { hitungSelisihByName, kolomPesertaPasangan } from '../lib/selisihByName'
 import { isRupiahField } from '../lib/angka'
 
@@ -488,15 +490,31 @@ export default function RekapBulanan({ onNavigate, fixedJenisDataId = null }) {
       })
 
       if (rows.length > 0) {
-        const ws = XLSX.utils.json_to_sheet(rows, { header: headers })
-        const sheetName = item.jenisData.judul.slice(0, 31)
+        const ws = XLSX.utils.json_to_sheet(sanitizeRows(rows), { header: headers })
+        const numericCols = []
+        const rupiahCols = []
+        item.jFields.forEach((f, idx) => {
+          if (f.tipe === 'angka') {
+            numericCols.push(idx + 2)
+            if (isRupiahField(f)) rupiahCols.push(idx + 2)
+          }
+        })
+        autoFitWorksheet(ws, {
+          minWidth: 15,
+          maxWidth: 55,
+          freezeHeader: true,
+          autoFilter: true,
+          numericCols,
+          rupiahCols,
+        })
+        const sheetName = sanitizeSheetName(item.jenisData.judul, 'Rekap')
         XLSX.utils.book_append_sheet(wb, ws, sheetName)
       }
     })
 
     // Sheet ringkasan metadata
     const metaRows = [
-      ['Laporan Rekapitulasi Data Bulanan PUSLATKP'],
+      ['Laporan Rekapitulasi Data Bulanan PUSLATKP', ''],
       ['Periode', labelBulan(bulan, tahun)],
       ['Tahun', tahun],
       ['Filter UPT', selectedUpt === 'all' ? 'Semua UPT' : (uptList.find(u => u.key === selectedUpt)?.label || selectedUpt)],
@@ -504,10 +522,12 @@ export default function RekapBulanan({ onNavigate, fixedJenisDataId = null }) {
       ['Diekspor pada', new Date().toLocaleString('id-ID')],
     ]
     const wsMeta = XLSX.utils.aoa_to_sheet(metaRows)
+    autoFitWorksheet(wsMeta, { minWidth: 22, maxWidth: 60, freezeHeader: false })
     XLSX.utils.book_append_sheet(wb, wsMeta, 'Info')
 
     const filename = `RekapBulanan_${periodName}_${new Date().toLocaleDateString('id-ID').replace(/\//g, '-')}.xlsx`
       .replace(/\s+/g, '_')
+      .replace(/[^a-zA-Z0-9_.-]/g, '')
     XLSX.writeFile(wb, filename)
   }
 
@@ -769,9 +789,8 @@ export default function RekapBulanan({ onNavigate, fixedJenisDataId = null }) {
         </div>
 
         {loading ? (
-          <div className="card p-12 text-center">
-            <Loader2 size={32} className="animate-spin text-blue-500 mx-auto mb-3" />
-            <p className="text-sm text-gray-500">Memuat rekapitulasi data bulanan...</p>
+          <div className="card">
+            <KkpLoading label="Memuat rekapitulasi data bulanan…" />
           </div>
         ) : recapPerJenisData.length === 0 ? (
           <div className="card p-12 text-center text-gray-400">
