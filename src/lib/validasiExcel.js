@@ -50,6 +50,22 @@ export function dateObjectToIso(dt) {
   return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
 
+/** Nilai yang aman dipasang pada input type=date; timestamp legacy ditafsirkan sebagai tanggal WIB. */
+export function tanggalUntukInput(raw, field) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return ''
+  if (raw instanceof Date) return dateObjectToIso(raw) || ''
+  const value = String(raw).trim()
+  if (/^\d{4}-\d{2}-\d{2}T/.test(value)) {
+    const date = new Date(value)
+    if (Number.isNaN(date.getTime())) return ''
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(date)
+  }
+  const parsed = validasiTanggal(value, field)
+  return parsed.ok && /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.value || '')) ? parsed.value : ''
+}
+
 /** Format tanggal untuk tampilan web/Excel; timestamp ISO dibaca sebagai waktu WIB. */
 export function formatTanggalRingkas(raw) {
   if (raw === null || raw === undefined || String(raw).trim() === '') return ''

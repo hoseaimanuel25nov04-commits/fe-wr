@@ -7,7 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { db, fieldFiles } from '../lib/db'
 import { formatAngka, formatKetikan, isRupiahField, parseAngka } from '../lib/angka'
-import { isSingleDateField, parseOpsiField } from '../lib/validasiExcel'
+import { isSingleDateField, parseOpsiField, tanggalUntukInput } from '../lib/validasiExcel'
 import { notify } from '../lib/dialog'
 import { isTautan } from '../lib/tautan'
 import { Link2, Lock, Paperclip } from 'lucide-react'
@@ -257,7 +257,7 @@ export function FieldInput({ field, value, onChange, disabled, idPrefix = '', je
           <input
             id={`${idPrefix}field-${field.field_key}`}
             type="date"
-            value={value ? String(value).split(' s/d ')[0].split('T')[0] : ''}
+            value={tanggalUntukInput(value, field)}
             onChange={e => onChange(field.field_key, e.target.value || null)}
             className={base}
             disabled={disabled}
@@ -277,7 +277,7 @@ export function FieldInput({ field, value, onChange, disabled, idPrefix = '', je
               <input
                 id={`${idPrefix}field-${field.field_key}-start`}
                 type="date"
-                value={startDate ? String(startDate).split('T')[0] : ''}
+                value={tanggalUntukInput(startDate, field)}
                 onChange={(e) => {
                   const newStart = e.target.value
                   if (!newStart && !endDate) {
@@ -298,7 +298,7 @@ export function FieldInput({ field, value, onChange, disabled, idPrefix = '', je
               <input
                 id={`${idPrefix}field-${field.field_key}-end`}
                 type="date"
-                value={endDate ? String(endDate).split('T')[0] : ''}
+                value={tanggalUntukInput(endDate, field)}
                 onChange={(e) => {
                   const newEnd = e.target.value
                   if (!newEnd) {
