@@ -309,6 +309,24 @@ export default function DashboardHome() {
     const fk = kolomOf(jdId, field)
     return list.filter(r => r.jenis_data_id === jdId && r.field_key === fk && (!uptFilter || r.upt_key === uptFilter) && cocok(r, where))
   }
+  // Pada tampilan satu minggu saja, gunakan isian minggu sebelumnya untuk UPT/field yang kosong.
+  // Ini hanya fallback visual dashboard; rentang/multi-minggu dan penyimpanan data tidak disentuh.
+  const matchingWeeklyForDashboard = (jdId, field, uptFilter, list, where) => {
+    const source = list || (cumulative(jdId, field) ? rowsAll : rows)
+    const current = matching(jdId, field, uptFilter, source, where)
+    if (current.length || !activeWeek || (list && list !== rows)) return current
+
+    const previous = matching(
+      jdId,
+      field,
+      uptFilter,
+      rowsAll.filter(r => (weekOrder[r.period_id] ?? -1) < (weekOrder[activeWeek.id] ?? -1)),
+      where,
+    )
+    if (!previous.length) return current
+    const lastOrder = Math.max(...previous.map(r => weekOrder[r.period_id] ?? -1))
+    return previous.filter(r => (weekOrder[r.period_id] ?? -1) === lastOrder)
+  }
   const terisi = r => String(r.value_text ?? r.value ?? '').trim() !== ''
 
   const matchWhereEntry = (entry, where) => {
@@ -380,8 +398,8 @@ export default function DashboardHome() {
     if (!weeklyJdId) return 0
     const isCum = cumulative(weeklyJdId, field)
     const dataList = list || (isCum ? rowsAll : rows)
-    if (field === FIELD_PELATIHAN) return matching(weeklyJdId, field, uptFilter, list || rows, where).filter(terisi).length
-    if (!isCum) return matching(weeklyJdId, field, uptFilter, dataList, where).reduce((a, r) => a + num(r.value), 0)
+    if (field === FIELD_PELATIHAN) return matchingWeeklyForDashboard(weeklyJdId, field, uptFilter, list || rows, where).filter(terisi).length
+    if (!isCum) return matchingWeeklyForDashboard(weeklyJdId, field, uptFilter, dataList, where).reduce((a, r) => a + num(r.value), 0)
     const perUpt = {}
     matching(weeklyJdId, field, uptFilter, dataList, where).filter(r => r.value !== null && r.value !== undefined).forEach(r => {
       const o = weekOrder[r.period_id] ?? -1
@@ -416,7 +434,7 @@ export default function DashboardHome() {
     if (sumberData === 'minggu') {
       const isCum = cumulative(wId, field)
       const list = isCum ? rowsAll : rows
-      const matched = wId ? matching(wId, field, uptFilter, list, where) : []
+      const matched = wId ? (isCum ? matching(wId, field, uptFilter, list, where) : matchingWeeklyForDashboard(wId, field, uptFilter, list, where)) : []
       return {
         value: sumWeeklyRekap(wId, field, uptFilter, where),
         upts: new Set(matched.map(r => r.upt_key)),
@@ -469,7 +487,7 @@ export default function DashboardHome() {
       if (activeWeek) {
         const wRowsUpt = wId ? rows.filter(r => r.upt_key === uKey && r.jenis_data_id === wId) : []
         const mRowsUpt = mId ? monthlyEntriesActive.filter(e => e.upt_key === uKey && e.jenis_data_id === mId) : []
-        const hasW = wRowsUpt.length > 0
+        const hasW = wRowsUpt.length > 0 || (wId && matchingWeeklyForDashboard(wId, field, uKey, rows, where).length > 0)
         const hasM = mRowsUpt.length > 0
         if ((preferMonthly && hasM) || (!hasW && hasM)) {
           totalValue += sumMonthlyEntries(mId, field, mRowsUpt, where)
@@ -477,7 +495,7 @@ export default function DashboardHome() {
           usedMonthly = true
         } else if (hasW) {
           totalValue += sumWeeklyRekap(wId, field, uKey, where, rows)
-          if (matching(wId, field, uKey, rows, where).length) usedUpts.add(uKey)
+          if (matchingWeeklyForDashboard(wId, field, uKey, rows, where).length) usedUpts.add(uKey)
           usedWeekly = true
         }
         continue
@@ -758,8 +776,8 @@ export default function DashboardHome() {
             <div className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
               <Info size={16} className="mt-0.5 shrink-0" />
               <span>
-                {labelPeriode} belum ada isian yang disetujui. Angka kumulatif di bawah memakai
-                nilai terakhir yang sudah diisi, yaitu <strong>{formatPeriodLabel(lastFilledWeek)}</strong>.
+                {labelPeriode} belum ada isian mingguan yang disetujui. Dashboard memakai nilai minggu terakhir yang tersedia,
+                yaitu <strong>{formatPeriodLabel(lastFilledWeek)}</strong>, sebagai tampilan sementara. Data input tidak berubah.
               </span>
             </div>
           )}
