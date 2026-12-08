@@ -455,72 +455,41 @@ export default function DashboardHome() {
       }
     }
 
-    // Mode 'auto' (Sesuai Ketersediaan): per UPT & per bulan (tidak menggandakan jika keduanya terisi)
-    const targetUpts = uptFilter ? [uptFilter] : scopeUpts.map(u => u.key)
+    // Mode otomatis memilih SATU sumber untuk seluruh cakupan widget. Mingguan diprioritaskan untuk widget mingguan;
+    // bulanan dipakai bila widget bulanan dipilih atau data mingguan belum tersedia. Tidak ada penjumlahan silang.
+    const isMonthlyWidget = jd.level_utama === 'bulan'
     const isCumW = wId ? cumulative(wId, field) : false
-    const isCumM = mId ? cumulative(mId, field) : false
-    const preferMonthly = jd.level_utama === 'bulan'
+    const weeklyList = activeWeek
+      ? (wId && matchingWeeklyForDashboard(wId, field, null, rows, where).length ? rows : null)
+      : (wId && matching(wId, field, null, isCumW ? rowsAll : rows, where).length ? (isCumW ? rowsAll : rows) : null)
+    const useMonthly = isMonthlyWidget || !weeklyList
 
-    let totalValue = 0
-    const usedUpts = new Set()
-    let usedWeekly = false
-    let usedMonthly = false
-
-    for (const uKey of targetUpts) {
-      if (isCumW || isCumM) {
-        const wRowsUpt = wId ? rowsAll.filter(r => r.upt_key === uKey && r.jenis_data_id === wId) : []
-        const mRowsUpt = mId ? monthlyEntriesAll.filter(e => e.upt_key === uKey && e.jenis_data_id === mId) : []
-        const hasW = wRowsUpt.length > 0
-        const hasM = mRowsUpt.length > 0
-        if ((preferMonthly && hasM) || (!hasW && hasM)) {
-          totalValue += sumMonthlyEntries(mId, field, mRowsUpt, where)
-          if (mRowsUpt.some(e => matchWhereEntry(e, where))) usedUpts.add(uKey)
-          usedMonthly = true
-        } else if (hasW) {
-          totalValue += sumWeeklyRekap(wId, field, uKey, where, rowsAll)
-          if (matching(wId, field, uKey, rowsAll, where).length) usedUpts.add(uKey)
-          usedWeekly = true
-        }
-        continue
-      }
-
-      if (activeWeek) {
-        const wRowsUpt = wId ? rows.filter(r => r.upt_key === uKey && r.jenis_data_id === wId) : []
-        const mRowsUpt = mId ? monthlyEntriesActive.filter(e => e.upt_key === uKey && e.jenis_data_id === mId) : []
-        const hasW = wRowsUpt.length > 0 || (wId && matchingWeeklyForDashboard(wId, field, uKey, rows, where).length > 0)
-        const hasM = mRowsUpt.length > 0
-        if ((preferMonthly && hasM) || (!hasW && hasM)) {
-          totalValue += sumMonthlyEntries(mId, field, mRowsUpt, where)
-          if (mRowsUpt.some(e => matchWhereEntry(e, where))) usedUpts.add(uKey)
-          usedMonthly = true
-        } else if (hasW) {
-          totalValue += sumWeeklyRekap(wId, field, uKey, where, rows)
-          if (matchingWeeklyForDashboard(wId, field, uKey, rows, where).length) usedUpts.add(uKey)
-          usedWeekly = true
-        }
-        continue
-      }
-
-      // Cakupan beberapa minggu / bulan (Semua Minggu): resolusi per bulan agar tidak dobel
-      const bulanList = bulan !== 'all' ? [Number(bulan)] : [...new Set(activeMonths.map(m => Number(m.bulan)))].sort((a, b) => a - b)
-      for (const b of bulanList) {
-        const wRowsUptMonth = wId ? rows.filter(r => r.upt_key === uKey && r.jenis_data_id === wId && weekIdToBulan[r.period_id] === b) : []
-        const mRowsUptMonth = mId ? monthlyEntriesActive.filter(e => e.upt_key === uKey && e.jenis_data_id === mId && (monthIdToBulan[e.period_id] ?? weekIdToBulan[e.period_id]) === b) : []
-        const hasW = wRowsUptMonth.length > 0
-        const hasM = mRowsUptMonth.length > 0
-        if ((preferMonthly && hasM) || (!hasW && hasM)) {
-          totalValue += sumMonthlyEntries(mId, field, mRowsUptMonth, where)
-          if (mRowsUptMonth.some(e => matchWhereEntry(e, where))) usedUpts.add(uKey)
-          usedMonthly = true
-        } else if (hasW) {
-          totalValue += sumWeeklyRekap(wId, field, uKey, where, wRowsUptMonth)
-          if (matching(wId, field, uKey, wRowsUptMonth, where).length) usedUpts.add(uKey)
-          usedWeekly = true
-        }
+    if (useMonthly && mId) {
+      const isCumM = cumulative(mId, field)
+      const entList = (isCumM ? monthlyEntriesAll : monthlyEntriesActive).filter(e => !uptFilter || e.upt_key === uptFilter)
+      const matchingEnt = entList.filter(e => e.jenis_data_id === mId && matchWhereEntry(e, where))
+      return {
+        value: sumMonthlyEntries(mId, field, entList, where),
+        upts: new Set(matchingEnt.map(e => e.upt_key)),
+        usedWeekly: false,
+        usedMonthly: matchingEnt.length > 0,
       }
     }
 
-    return { value: totalValue, upts: usedUpts, usedWeekly, usedMonthly }
+    if (wId) {
+      const list = isCumW ? rowsAll : rows
+      const matched = activeWeek && !isCumW
+        ? matchingWeeklyForDashboard(wId, field, uptFilter, rows, where)
+        : matching(wId, field, uptFilter, list, where)
+      return {
+        value: sumWeeklyRekap(wId, field, uptFilter, where),
+        upts: new Set(matched.map(r => r.upt_key)),
+        usedWeekly: matched.length > 0,
+        usedMonthly: false,
+      }
+    }
+
+    return { value: 0, upts: new Set(), usedWeekly: false, usedMonthly: false }
   }
 
   const sum = (jdKey, field, uptFilter, where, list) => resolveItemStats(jdKey, field, uptFilter, where, list).value
@@ -580,7 +549,7 @@ export default function DashboardHome() {
     const hasM = monthlyEntriesActive.length > 0
     if (sumberData === 'minggu') return 'Sumber Data: Khusus Data Mingguan'
     if (sumberData === 'bulan') return 'Sumber Data: Khusus Data Bulanan'
-    if (hasW && hasM) return 'Sumber Data: Mingguan & Bulanan (sesuai ketersediaan)'
+    if (hasW && hasM) return 'Sumber Data: Otomatis — tiap widget memakai satu sumber, tidak dijumlah silang'
     if (hasM) return 'Sumber Data: Data Bulanan (otomatis karena mingguan belum tersedia)'
     if (hasW) return 'Sumber Data: Data Mingguan'
     return 'Sumber Data: Otomatis (Mingguan / Bulanan)'
