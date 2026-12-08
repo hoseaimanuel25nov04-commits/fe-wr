@@ -59,6 +59,8 @@ export function formatTanggalRingkas(raw) {
     return `${m[3]}-${m[2]}-${m[1].slice(-2)}`
   }
   const s = String(raw).trim()
+  const isoRange = s.match(/^(\d{4}-\d{2}-\d{2})\s*(?:s\/d|sampai(?:\s+dengan)?)\s*(\d{4}-\d{2}-\d{2})$/i)
+  if (isoRange) return `${isoRange[1]} s/d ${isoRange[2]}`
   const isoDate = s.match(/^\d{4}-\d{2}-\d{2}/)?.[0]
   if (isoDate) {
     const time = s.includes('T') ? new Date(s) : null
@@ -94,15 +96,22 @@ export function validasiTanggal(raw, field) {
   if (single) return { ok: true, value: single }
 
   const parseHumanDate = value => {
-    const m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})$/.exec(String(value || '').trim())
-    if (!m) return null
-    const year = m[3].length === 2 ? `20${m[3]}` : m[3]
-    return parseStrictIsoDate(`${year}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`)
+    const s = String(value || '').trim().toLowerCase()
+    const m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})$/.exec(s)
+    if (m) {
+      const year = m[3].length === 2 ? `20${m[3]}` : m[3]
+      return parseStrictIsoDate(`${year}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`)
+    }
+    const months = { januari:'01', jan:'01', februari:'02', feb:'02', maret:'03', mar:'03', april:'04', apr:'04', mei:'05', may:'05', juni:'06', jun:'06', juli:'07', jul:'07', agustus:'08', agu:'08', ags:'08', september:'09', sep:'09', oktober:'10', okt:'10', november:'11', nov:'11', desember:'12', des:'12' }
+    const long = /^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/.exec(s)
+    if (!long || !months[long[2]]) return null
+    return parseStrictIsoDate(`${long[3]}-${months[long[2]]}-${long[1].padStart(2, '0')}`)
   }
   const humanSingle = parseHumanDate(s)
   if (humanSingle) return { ok: true, value: humanSingle }
 
-  const rangeMatch = /^(.+?)\s*(?:sampai(?:\s+dengan)?|s\/d|s\.d\.?|sd)\s*(.+)$/i.exec(s)
+  const rangeMatch = /^(.+?)\s*(?:sampai(?:\s+dengan)?|s\/d|s\.d\.?|sd|\s-\s)\s*(.+)$/i.exec(s)
+    || /^(\d{1,2})\s*[-–]\s*(\d{1,2}\s+[a-z]+\s+\d{4})$/i.exec(s)
   if (rangeMatch) {
     if (isSingleDateField(field)) {
       return { ok: false, error: 'Harus 1 tanggal format YYYY-MM-DD (contoh: 1990-05-12), bukan rentang' }
@@ -112,9 +121,13 @@ export function validasiTanggal(raw, field) {
     if (!start) {
       const partialStart = /^(\d{1,2})$/.exec(rangeMatch[1].trim())
       const endHuman = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})$/.exec(rangeMatch[2].trim())
+        || /^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/i.exec(rangeMatch[2].trim())
       if (partialStart && endHuman) {
-        const year = endHuman[3].length === 2 ? `20${endHuman[3]}` : endHuman[3]
-        start = parseStrictIsoDate(`${year}-${endHuman[2].padStart(2, '0')}-${partialStart[1].padStart(2, '0')}`)
+        const monthNames = { januari:'01', jan:'01', februari:'02', feb:'02', maret:'03', mar:'03', april:'04', apr:'04', mei:'05', may:'05', juni:'06', jun:'06', juli:'07', jul:'07', agustus:'08', agu:'08', ags:'08', september:'09', sep:'09', oktober:'10', okt:'10', november:'11', nov:'11', desember:'12', des:'12' }
+        const isNamedMonth = Number.isNaN(Number(endHuman[2]))
+        const month = isNamedMonth ? monthNames[endHuman[2].toLowerCase()] : endHuman[2].padStart(2, '0')
+        const yearValue = isNamedMonth ? endHuman[3] : endHuman[3]
+        if (month) start = parseStrictIsoDate(`${yearValue}-${month}-${partialStart[1].padStart(2, '0')}`)
       }
     }
     if (!start || !end) {
@@ -123,7 +136,7 @@ export function validasiTanggal(raw, field) {
     if (end < start) {
       return { ok: false, error: 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai' }
     }
-    return { ok: true, value: `${formatTanggalRingkas(start)} sampai dengan ${formatTanggalRingkas(end)}` }
+    return { ok: true, value: `${start} s/d ${end}` }
   }
 
   return {
@@ -177,6 +190,22 @@ export function validasiPilihan(raw, field, rowValues = {}, allFields = []) {
   if (matched !== undefined) {
     return { ok: true, value: matched }
   }
+  const normalize = value => String(value ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/sederajat/g, '').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ')
+  const input = normalize(raw)
+  const keyLabel = `${field.field_key || ''} ${field.label || ''}`.toLowerCase()
+  let alias = null
+  if (/jenis.?kelamin|gender/.test(keyLabel)) {
+    if (input === 'l') alias = options.find(opt => /laki laki|pria/.test(normalize(opt)))
+    if (input === 'p') alias = options.find(opt => /perempuan|wanita/.test(normalize(opt)))
+  }
+  if (!alias && /pendidikan|ijazah/.test(keyLabel) && /sma\s*smk/.test(input)) {
+    alias = options.find(opt => /sma\s*smk/.test(normalize(opt)))
+  }
+  if (!alias && /penangkapan/.test(input)) {
+    alias = options.find(opt => /penangkapan/.test(normalize(opt)) && /alat tangkap/.test(normalize(opt)))
+  }
+  if (!alias) alias = options.find(opt => normalize(opt) === input)
+  if (alias !== undefined && alias !== null) return { ok: true, value: alias }
   return {
     ok: false,
     error: `Pilihan tidak sesuai dropdown (${options.join(', ')})`,
