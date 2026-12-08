@@ -28,6 +28,7 @@ import RekapByNama from './RekapByNama'
 import KkpLoading from '../components/KkpLoading'
 import { hitungSelisihByName, kolomPesertaPasangan } from '../lib/selisihByName'
 import { isRupiahField } from '../lib/angka'
+import { formatTanggalRingkas } from '../lib/validasiExcel'
 
 function num(v) {
   const n = Number(v)
@@ -964,7 +965,7 @@ export default function RekapBulanan({ onNavigate, fixedJenisDataId = null }) {
                                           ? formatRp(Number(val))
                                           : f.tipe === 'angka'
                                             ? Number(val).toLocaleString('id-ID')
-                                            : String(val)
+                                            : f.tipe === 'tanggal' ? formatTanggalRingkas(val) : String(val)
                                         : null
                                       return (
                                         <td

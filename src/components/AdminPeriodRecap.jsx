@@ -21,6 +21,7 @@ import {
 } from 'recharts'
 import { Loader2, Building2, Download, Pencil, Plus } from 'lucide-react'
 import { exportTabelRekapRingkasan, exportRekapNilai } from '../lib/excelExport'
+import { formatTanggalRingkas } from '../lib/validasiExcel'
 import { buatPetaPeran, peranKolom } from '../lib/peranRekap'
 import { KARTU_REKAP, hitungKartu, formatKartu } from '../lib/kartuRekap'
 import { kolomHitungOf, denganHitung } from '../lib/kolomHitung'
@@ -696,7 +697,7 @@ export default function AdminPeriodRecap({ compact = false, levelFilter = null, 
                       }
                       const isRupiah = isRupiahField(f)
                       const display = val !== undefined && val !== null && val !== ''
-                        ? isRupiah ? formatRp(Number(val)) : f.tipe === 'angka' ? Number(val).toLocaleString('id-ID') : String(val)
+                        ? isRupiah ? formatRp(Number(val)) : f.tipe === 'angka' ? Number(val).toLocaleString('id-ID') : f.tipe === 'tanggal' ? formatTanggalRingkas(val) : String(val)
                         : null
                       return (
                         <td
